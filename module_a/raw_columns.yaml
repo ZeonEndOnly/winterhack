@@ -1,0 +1,50 @@
+# Map raw column names to the names Module A uses internally.
+# The first alias found in a raw table wins (matching ignores case, spaces and underscores).
+# Confirm these against the real hackathon tables during the data audit and edit here,
+# not in code.
+files:                       # file stem looked up in data/ as .parquet, .csv or .csv.gz
+  load_survey: meter_load_survey
+  registers: meter_registers
+  events: meter_events
+  power_fail: meter_power_fail_events
+  billing: consumer_billing
+  details: consumer_details
+
+columns:
+  load_survey:
+    meter_id: [meter_id, meter_no, meter_number, msn, meter_serial_no]
+    ts: [ts, timestamp, datetime, reading_datetime, interval_start, survey_datetime, date_time]
+    kwh: [kwh, interval_kwh, energy_kwh, import_kwh, kwh_import, block_energy_kwh, cumulative_kwh]
+    kw: [kw, avg_kw, demand_kw]
+    voltage: [voltage, avg_voltage, v, voltage_r]
+    current: [current, avg_current, i, current_r]
+    thd: [thd, voltage_thd, thd_v]
+    temperature: [temperature, temp, meter_temperature]
+  registers:
+    meter_id: [meter_id, meter_no, meter_number, msn]
+    ts: [ts, reading_datetime, timestamp, datetime, read_time]
+    kwh_register: [kwh_register, cumulative_kwh, kwh, energy_kwh, import_kwh]
+  events:
+    meter_id: [meter_id, meter_no, meter_number, msn]
+    event_start: [event_start, event_datetime, event_time, start_time, occurred_at]
+    event_end: [event_end, end_time, restored_at]
+    event_type: [event_type, event_code, event_name, event_description]
+    event_category: [event_category, category, event_group]
+  power_fail:
+    meter_id: [meter_id, meter_no, meter_number, msn]
+    event_start: [event_start, outage_start, start_time, power_fail_start]
+    event_end: [event_end, outage_end, end_time, power_restore_time]
+  billing:
+    meter_id: [meter_id, meter_no, meter_number, msn]
+    bill_month: [bill_month, billing_month, month, bill_date]
+    units_kwh: [units_kwh, billed_units, units, consumption_kwh]
+    amount_inr: [amount_inr, bill_amount, amount, net_amount]
+  details:
+    meter_id: [meter_id, meter_no, meter_number, msn]
+    tariff: [tariff, tariff_category, tariff_code, category]
+    contract_load_kw: [contract_load_kw, sanctioned_load_kw, sanctioned_load, contract_demand_kw, connected_load_kw]
+    section: [section, section_name]
+    division: [division, division_name]
+    transformer_name: [transformer_name, dtr_name, transformer, dt_name]
+    feeder_name: [feeder_name, feeder]
+    installation_date: [installation_date, install_date, date_of_installation]
