@@ -168,3 +168,10 @@ def test_gosht_is_never_veg():
 
 def test_haleem_is_never_veg():
     _never_veg("Haleem")
+
+
+@pytest.mark.parametrize("name", ["Paneer Pasanda", "Kanda Poha", "Chamcham", "Paneer Butter Masala"])
+def test_veg_dishes_with_lookalike_words_stay_veg(name):
+    from surplus.api import _clean_dishes
+    [d] = _clean_dishes([{"name": name, "veg": True, "servings": 10, "cooked_at": "2026-12-01T20:00:00+05:30"}])
+    assert not rules.looks_nonveg(name) and d["veg"] is True
