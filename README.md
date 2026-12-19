@@ -9,7 +9,9 @@ the system peak by about Y kW*. Every number comes from code. Amazon Bedrock onl
 Hindi), a Bedrock Guardrail blocks accusations and personal data, and a checker rejects any number that is not in the
 facts. If the data is more than 7 days old, it refuses to advise.
 
-**Live demo:** `<DashboardUrl after deploy>` (no login) · **API:** `<ApiUrl>` · **Video:** `<YouTube link>`
+**Live demo:** http://ec2-13-204-83-111.ap-south-1.compute.amazonaws.com (no login) · **API:** https://3yzrjf9o9a.execute-api.ap-south-1.amazonaws.com/health · **Video:** `<YouTube link>`
+
+**Data:** public smart-meter readings from 73 homes in Mathura and Bareilly, Uttar Pradesh, Jan-Feb 2021 (CEEW, [Harvard Dataverse doi:10.7910/DVN/GOCHJH](https://doi.org/10.7910/DVN/GOCHJH), CC0). Historical, not live. Team handover and to-do list: [HANDOVER.md](HANDOVER.md).
 
 ## What the planner sees
 
@@ -75,16 +77,17 @@ The UI always says which path produced the text.
 pip install -r requirements.txt
 python run_pipeline.py --mock          # mock data, opens the dashboard (no AWS, no raw data)
 python run_pipeline.py --fake-raw      # messy synthetic raw data -> Module A -> Module B -> dashboard
+python data_sources/ceew_dataverse.py  # download the public CEEW smart-meter data into data/ (about 220 MB)
 python run_pipeline.py                 # real tables in data/
 python aws/local_api.py                # replay the Lambda API locally; then set GRID_DNA_API_URL=http://localhost:8787
-pytest                                 # 105 tests
+pytest                                 # 108 tests
 ```
 
 ### Deploy to AWS (needs only the AWS CLI and Python)
 
 ```bash
 aws configure                                   # region ap-south-1
-python run_pipeline.py --mock --no-app          # or a real run
+python data_sources/ceew_dataverse.py && python run_pipeline.py --no-app   # public data run
 python aws/deploy.py --model-id <bedrock model id> --alert-email you@example.com --usage-budget 15
 python aws/deploy.py --data-only                # after a new pipeline run
 python aws/deploy.py --destroy                  # tear everything down
@@ -121,7 +124,7 @@ python aws/deploy.py --destroy                  # tear everything down
 | Item | Status |
 |---|---|
 | Contract, validator, mock generator | Built, tested |
-| Module A (cleaning, features, segmentation) | Built, tested on synthetic raw data. **Not yet run on the real hackathon tables** (not available yet) |
+| Module A (cleaning, features, segmentation) | Built, tested. Runs on public CEEW smart-meter data (73 homes, Jan-Feb 2021). The hackathon's own tables were never made available to us |
 | Module B (peaks, PCS, PRPS, simulator, anomalies, recommendations) | Built, tested |
 | Dashboard (6 pages) + one-command pipeline | Built, tested |
 | Brief: Bedrock + Guardrail + number checker + stale refusal | Built, tested with a stubbed Bedrock. **Live deploy uses the fixed template**: this new AWS account is not yet allowed to call Bedrock models (Support case open) |
