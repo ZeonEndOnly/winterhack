@@ -62,7 +62,7 @@ flowchart LR
   W --> EB[EventBridge Scheduler<br/>one-time recheck]
   EB --> W
   W --> OM[Open-Meteo<br/>tonight's min temp]
-  BUD[AWS Budgets] -->|Budget Action| DENY[Deny policy on Bedrock + Location]
+  BUD[AWS Budgets] -->|email alerts| MAIL[Team inbox]
 ```
 
 | Service | Job in Shaadi Surplus |
@@ -76,7 +76,7 @@ flowchart LR
 | **EventBridge Scheduler** | One one-time timer per drop, 5 minutes before its window closes; expires drops nobody picked up |
 | **Amazon Location Service** | Road travel time to each recipient. If it fails, the app uses a labelled estimate (straight line × 1.35 at 22 km/h) |
 | **Bedrock** (optional) | Photo → dish suggestion; reword of the "why this place" line. Guardrail attached |
-| **AWS Budgets + Budget Actions** | Cost limit: alerts, and if spend passes the limit, a deny policy cuts Bedrock and Location from the functions automatically |
+| **AWS Budgets** | Two email alerts: usage over $10 a month (before credits) and any real-money charge over $0.01 |
 
 Why one Lambda serves the web app: CloudFront is blocked on our account until it is verified, and we did not want a public S3 bucket.
 
@@ -154,7 +154,7 @@ scripts/deploy.py  build + package + deploy + seed
 | Muhurtham surge calendar (real dates) | **Built**; no "Nx pickups" multiplier yet, because we have no history to base it on |
 | Impact counter (meals, kg) | **Built**; counts delivered drops only, kg at 0.25 kg per serving (an assumption, labelled) |
 | CO2e avoided | **Not built on purpose**: no verified factor yet |
-| Step Functions, DynamoDB, S3, SNS, Scheduler, Location, Budgets | **Built in the template**, tested locally with moto; **not yet deployed** (see HANDOVER) |
+| Step Functions, DynamoDB, S3, SNS, Scheduler, Location, Budgets | **Deployed to ap-south-1 and checked with one live rescue** (Step Functions run, DynamoDB records, two Scheduler timers, Amazon Location routes). Not yet seen live: a timer firing, S3 photo upload, SNS email delivery |
 | WhatsApp intake (AWS End User Messaging Social) | Planned |
 | Pre-event surplus predictor, cook-less advisor, wedding-card QR, volunteer streaks | Planned |
 | Real NGO data, real vessel photos | Not available yet; all recipients and volunteers are mock |

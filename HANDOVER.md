@@ -76,8 +76,9 @@ Tests: `cd backend && pip install -r requirements-dev.txt && pytest -q`
 
 ### Cost guard built into the template
 
-- `UsageBudget` ($10 by default, credits not counted): emails at 50% and 100%. At 100%, a **Budget Action attaches a deny policy** that cuts Bedrock and Location from both functions.
-- `RealMoneyBudget` ($1, real money only): alert at 1%, same deny action. If anything ever tries to bill a card, you hear about it right away.
+- `UsageBudget` ($10 by default, credits not counted): emails at 50% and 100%.
+- `RealMoneyBudget` ($1, real money only): emails at 1% ($0.01). If anything ever tries to bill a card, you hear about it right away.
+- These are **email alerts only**. The automatic cut-off (Budget Actions) was removed because this month's usage already includes the old GRID DNA server and would have tripped it at once. If an alert arrives, act by hand: `python scripts/deploy.py --destroy` stops all charges from this app.
 - Everything else (Lambda, API Gateway, DynamoDB on-demand, Step Functions Express, S3, SNS email, Scheduler) costs cents at demo volume.
 - API Gateway is throttled to 10 requests a second (bursts of 20). Photos are deleted after 30 days.
 
@@ -113,9 +114,8 @@ What the script does: builds `build/lambda` (backend + web + data), creates a pr
 | Guardrail or Bedrock `AccessDenied` | The guardrail is only created when a model ID is given. Deploy without `--vision-model` |
 | `geo-routes` / Location error | Redeploy with `--no-location` |
 | `ROLLBACK_COMPLETE` | Delete the failed stack (`--destroy`) and run again |
-| Budgets action error | Budgets need the account's billing access; if it blocks the deploy, comment out `CutPaidOnUsage` and `CutPaidOnRealMoney` in the template, deploy, and set a budget by hand in the Billing console |
 | Concurrency error | Another stack is using the 10 slots; check Lambda console |
-| Location suddenly shows "estimate" right after deploy | The usage budget counts the whole account this month, including the old GRID DNA server. If that's already over $10, the budget action cuts Location at once. Redeploy with `--usage-budget 30` (credits still cover it; the $1 real-money budget still guards cash) |
+| Drops show "estimate" instead of Amazon Location | Location failed or was skipped with `--no-location`; the app falls back to a labelled estimate. Check the workflow Lambda's logs |
 
 ### What to show in the video from AWS
 
@@ -152,7 +152,7 @@ Priority order. Stop adding features at 6 PM, whatever happens.
 
 ### Known gaps (say them honestly if asked)
 
-- No login: anyone with the link can post or mark pickups. Throttling and the budgets limit the damage.
+- No login: anyone with the link can post or mark pickups. Throttling limits the damage and the budgets alert by email. Keep the live link inside the team until you submit.
 - The vessel photo is saved only when "Estimate from photo" is pressed, and photos aren't shown in the app.
 - Not checked against sources yet: the muhurtham dates (VedicFeed) and the food-waste percentages. Open the links in the README once before quoting them.
 
@@ -186,7 +186,7 @@ A tip for a clean result card: with the mock volunteers, one drop over 30 servin
 | 1:15–1:45 | Step Functions graph in the console, then SNS email on a phone | "Every rescue runs as one AWS Step Functions workflow: triage, match, dispatch, notify. The volunteer gets the alert, and EventBridge sets a timer to expire anything not picked up." |
 | 1:45–2:10 | Volunteer: pickup checks, deliver, FSSAI PDF | "At pickup the volunteer checks the food. On delivery, the FSSAI donation record the 2019 surplus-food regulations require is filed automatically." |
 | 2:10–2:35 | Tonight tab: meals delivered, muhurtham calendar | "Meals delivered tonight. And the next auspicious wedding dates, so NGOs know which nights will be busy." |
-| 2:35–2:55 | Architecture slide + "built vs planned" | "API Gateway, Lambda, Step Functions, DynamoDB, S3, SNS, EventBridge, Amazon Location, with a budget kill-switch. Recipients are mock data today. Robin Hood Army and No Food Waste supply the people — we're the layer they plug into." |
+| 2:35–2:55 | Architecture slide + "built vs planned" | "API Gateway, Lambda, Step Functions, DynamoDB, S3, SNS, EventBridge, Amazon Location, with budget alerts. Recipients are mock data today. Robin Hood Army and No Food Waste supply the people — we're the layer they plug into." |
 
 Say "Ramesh is a persona" or show "(mock)" labels on screen once. Show the data source labels (Open-Meteo, VedicFeed) on screen.
 
@@ -198,7 +198,7 @@ Say "Ramesh is a persona" or show "(mock)" labels on screen once. Show the data 
 >
 > The caterer posts a photo and confirms the dishes. A deterministic rule gives each dish a safety countdown (2 h for high-risk food such as rice, dairy and meat; 4 h for low-risk; clock from off-heat time if kept hot) and blocks anything too close to closing. The app splits food across up to four shelters, orphanages, old-age homes and street clusters by veg rules, opening hours, capacity and travel time; on cold nights (live Open-Meteo minimum temperature ≤ 10 °C) shelters move up. The nearest free volunteer gets the most urgent drop. Pickup and delivery are checked by people, and every rescue files the FSSAI Schedule 2 donation record as a PDF. A muhurtham calendar (VedicFeed dates) warns NGOs of busy nights.
 >
-> **AWS:** API Gateway + Lambda, Step Functions (Express) running triage → match → dispatch → notify, DynamoDB, S3, SNS, EventBridge Scheduler, Amazon Location Service, AWS Budgets with a Budget Action kill-switch; Bedrock vision and Guardrails are wired in but optional (blocked on our account during the event).
+> **AWS:** API Gateway + Lambda, Step Functions (Express) running triage → match → dispatch → notify, DynamoDB, S3, SNS, EventBridge Scheduler, Amazon Location Service, AWS Budgets alerts; Bedrock vision and Guardrails are wired in but optional (blocked on our account during the event).
 >
 > **Honest limits:** recipients and volunteers are mock data in real Vijayawada localities; the 2-hour window is the common food-safety guideline and still needs NGO sign-off; no CO2e figure because we have no verified factor. AI tools used: Claude for coding help; Amazon Bedrock at runtime (optional).
 
