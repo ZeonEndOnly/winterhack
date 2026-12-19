@@ -27,6 +27,14 @@ def main() -> int:
     data, art = Path(a.data), Path(a.artifacts)
     art.mkdir(parents=True, exist_ok=True)
     cfg = load_config()
+    data_source = None
+    src = data / "SOURCE.json"           # a public dataset may bring its own date splits (see data_sources/)
+    if src.exists():
+        s = json.loads(src.read_text())
+        data_source = {k: s.get(k) for k in ("source", "doi", "licence", "window", "retrieved_at")}
+        if s.get("splits"):
+            cfg["splits"] = s["splits"]
+            print(f"Using date splits from {src.name}: {cfg['splits']}")
 
     raw = ingest.load_all(data)
     if raw["load_survey"] is None:
@@ -69,7 +77,8 @@ def main() -> int:
 
     (art / "manifest.json").write_text(json.dumps({
         "contract_version": cfg["contract_version"], "created_at": datetime.now().astimezone().isoformat(timespec="seconds"),
-        "producer": "A", "source_split": sorted(interval["split"].unique().tolist()), "interval_minutes": iv}, indent=2))
+        "producer": "A", "source_split": sorted(interval["split"].unique().tolist()), "interval_minutes": iv,
+        **({"data_source": data_source} if data_source else {})}, indent=2))
     print(f"Module A done in {time.time() - t0:.1f}s: {dq['meters']} meters, {dq['rows']} rows, "
           f"k={seg_report['k']} segments (silhouette {seg_report['silhouette']}), stability {seg_report['train_val_stability']}")
     return 0

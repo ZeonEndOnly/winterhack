@@ -52,7 +52,7 @@ def build(prps: pd.DataFrame, pcs_df: pd.DataFrame, features: pd.DataFrame, segm
         if p >= 25 and s["par"] >= 2.0:
             eff = sens.iloc[0] if len(sens) else None
             recs.append(dict(
-                action=f"Offer a time-of-day incentive to move evening appliance use to {dest_window[0]}-{dest_window[1]}.",
+                action=f"Offer a time-of-day incentive to move peak-hour appliance use to {dest_window[0]}-{dest_window[1]}.",
                 evidence=evidence,
                 estimated_effect={"peak_kw": round(float(eff["peak_reduction_kw"]), 2) if eff is not None else None,
                                   "shifted_kwh": round(float(eff["energy_shifted_kwh"]), 2) if eff is not None else None,

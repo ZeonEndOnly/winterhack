@@ -17,6 +17,15 @@ from brief.facts import build_facts  # noqa: E402
 from contracts.schemas import load_config  # noqa: E402
 
 
+def _windows(art: Path, cfg: dict) -> dict:
+    """Config windows, with the peak and first destination replaced by the ones the pipeline actually used."""
+    from contracts.windows import active_windows
+    man = json.loads((art / "manifest.json").read_text())
+    peak, dest = active_windows(man, cfg)
+    others = [d for d in cfg["windows"]["offpeak_destinations"] if tuple(d) != dest]
+    return {**cfg["windows"], "peak": list(peak), "offpeak_destinations": [list(dest)] + others}
+
+
 def build(art: Path) -> dict:
     import pandas as pd
     cfg = load_config()
@@ -32,7 +41,7 @@ def build(art: Path) -> dict:
         "curves": curves,
         "labels": {f"seg_{s['segment_id']}": s["segment_label"] for s in summ} | {"all": "All meters"},
         "peak_windows": json.loads((art / "b_peak_windows.json").read_text()),
-        "windows": cfg["windows"],
+        "windows": _windows(art, cfg),
         "interval_minutes": cfg["interval_minutes"],
         "recommendations": json.loads((art / "b_recommendations.json").read_text()),
         "manifest": json.loads((art / "manifest.json").read_text()),

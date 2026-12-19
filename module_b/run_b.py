@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from contracts.schemas import load_config  # noqa: E402
-from contracts.windows import window_slots  # noqa: E402
+from contracts.windows import pick_destination, window_slots  # noqa: E402
 from module_b import anomaly_detection, peak_intelligence, recommendations, scoring  # noqa: E402
 from module_b.simulator import simulate  # noqa: E402
 
@@ -48,7 +48,6 @@ def main() -> int:
     cfg = load_config()
     iv = cfg["interval_minutes"]
     peak_w, night_w = cfg["windows"]["peak"], cfg["windows"]["night"]
-    dest_w = cfg["windows"]["offpeak_destinations"][0]
 
     interval = pd.read_parquet(art / "a_interval_clean.parquet")
     features = pd.read_parquet(art / "a_meter_features.parquet")
@@ -62,9 +61,17 @@ def main() -> int:
     pw = peak_intelligence.peak_windows(curves, 4, iv)
     (art / "b_peak_windows.json").write_text(json.dumps(pw, indent=2))
     detected = next((p for p in pw if p["group"] == "all" and p["day_type"] == "weekday"), None)
-    if detected and (detected["peak_start"], detected["peak_end"]) != tuple(peak_w):
-        print(f"NOTE: detected system peak {detected['peak_start']}-{detected['peak_end']} differs from "
-              f"config peak {peak_w[0]}-{peak_w[1]}. Consider updating contracts/config.yaml.")
+    # The peak is decided by the data, not assumed: use the detected weekday system peak.
+    if detected:
+        if (detected["peak_start"], detected["peak_end"]) != tuple(peak_w):
+            print(f"NOTE: detected system peak {detected['peak_start']}-{detected['peak_end']} replaces the "
+                  f"config default {peak_w[0]}-{peak_w[1]}.")
+        peak_w = [detected["peak_start"], detected["peak_end"]]
+    allc = curves[(curves["group"] == "all") & (curves["day_type"] == "weekday")].sort_values("slot")
+    spd = 24 * 60 // iv
+    sys_kw = allc.set_index("slot")["kw"].reindex(range(spd)).to_numpy(dtype=float)
+    dest_w = list(pick_destination(sys_kw, peak_w, cfg["windows"]["offpeak_destinations"], iv))
+    print(f"Peak window {peak_w[0]}-{peak_w[1]}, shift destination {dest_w[0]}-{dest_w[1]}")
 
     pcs_df = peak_intelligence.pcs(interval, segments, peak_w, iv, a.split)
     pcs_df.to_parquet(art / "b_pcs.parquet", index=False)
@@ -86,7 +93,8 @@ def main() -> int:
     m = json.loads(mpath.read_text()) if mpath.exists() else {}
     m.update({"contract_version": cfg["contract_version"], "created_at": datetime.now().astimezone().isoformat(timespec="seconds"),
               "producer": "B" if m.get("producer") != "mock" else "mock",
-              "source_split": m.get("source_split", [a.split]), "interval_minutes": iv})
+              "source_split": m.get("source_split", [a.split]), "interval_minutes": iv,
+              "peak_window": list(peak_w), "dest_window": list(dest_w)})
     mpath.write_text(json.dumps(m, indent=2))
     print(f"Module B wrote b_* artifacts to {art}/ ({len(an)} anomaly flags, {len(recs)} recommendations)")
     return 0

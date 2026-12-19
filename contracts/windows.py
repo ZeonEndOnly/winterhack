@@ -22,3 +22,26 @@ def window_slots(window, interval_minutes: int = 15) -> np.ndarray:
     if b > a:
         return np.arange(a, b)
     return np.r_[np.arange(a, spd), np.arange(0, b)]
+
+
+def overlaps(a, b, interval_minutes: int = 15) -> bool:
+    return bool(np.intersect1d(window_slots(a, interval_minutes), window_slots(b, interval_minutes)).size)
+
+
+def pick_destination(curve_kw, peak, destinations, interval_minutes: int = 15):
+    """The allowed destination that does not touch the peak and has the lowest average load on `curve_kw`
+    (system kW by slot). Falls back to the first allowed destination."""
+    kw = np.asarray(curve_kw, dtype=float)
+    ok = [tuple(d) for d in destinations if not overlaps(d, peak, interval_minutes)]
+    if not ok:
+        return tuple(destinations[0])
+    return min(ok, key=lambda d: float(np.nanmean(kw[window_slots(d, interval_minutes)])))
+
+
+def active_windows(manifest: dict | None, cfg: dict) -> tuple[tuple[str, str], tuple[str, str]]:
+    """Peak and destination windows the pipeline actually used (written by Module B into the manifest);
+    the config values are only a fallback for older artifacts."""
+    m = manifest or {}
+    peak = tuple(m.get("peak_window") or cfg["windows"]["peak"])
+    dest = tuple(m.get("dest_window") or cfg["windows"]["offpeak_destinations"][0])
+    return peak, dest

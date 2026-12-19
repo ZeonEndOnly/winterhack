@@ -11,6 +11,16 @@ from pathlib import Path
 
 MAX_AGE_DAYS_DEFAULT = 7
 IST = timezone(timedelta(hours=5, minutes=30))
+REVIEW_MIN_SCORE = 0.6
+DATA_GAP_FLAGS = {"missing_block"}     # gaps in the readings are a data problem, not a reason to visit a consumer
+
+
+def meters_to_review(an) -> int:
+    """One rule for the brief and the dashboard tile: behaviour flags with score >= 0.6."""
+    if an is None or not len(an):
+        return 0
+    a = an[(an["score"] >= REVIEW_MIN_SCORE) & (~an["flag_type"].isin(DATA_GAP_FLAGS))]
+    return int(a["meter_id"].nunique())
 
 
 def as_ist(dt: datetime) -> datetime:
@@ -43,7 +53,8 @@ def build_facts(art: Path) -> dict:
     sysw = next(p for p in pw if p["group"] == "all" and p["day_type"] == "weekday")
     s10 = sens[(sens["segment_id"] == sid) & (sens["shift_pct"] == 10)].iloc[0]
     rec = next((r for r in (recs or []) if r["target_segment_id"] == sid), (recs or [None])[0])
-    flagged = an[an["score"] >= 0.6]["meter_id"].nunique() if an is not None else 0
+    flagged = meters_to_review(an)
+    gaps = int(an[an["flag_type"].isin(DATA_GAP_FLAGS)]["meter_id"].nunique()) if an is not None and len(an) else 0
     return {
         "segment_label": s["segment_label"],
         "segment_meters": int(s["n_meters"]),
@@ -53,14 +64,15 @@ def build_facts(art: Path) -> dict:
         "system_peak_end": sysw["peak_end"],
         "system_peak_kw": round(float(sysw["peak_kw"]), 0),
         "shift_pct": 10,
-        "dest_start": "10:00",
-        "dest_end": "16:00",
+        "dest_start": (man.get("dest_window") or ["10:00", "16:00"])[0],
+        "dest_end": (man.get("dest_window") or ["10:00", "16:00"])[1],
         "peak_cut_kw": round(float(s10["peak_reduction_kw"]), 1),
         "peak_cut_pct": round(float(s10["peak_reduction_pct"]), 1),
         "energy_moved_kwh": round(float(s10["energy_shifted_kwh"]), 0),
         "action": rec["action"] if rec else None,
         "confidence": rec["confidence"] if rec else "low",
         "meters_to_review": int(flagged),
+        "meters_with_data_gaps": gaps,
         "total_meters": int(dq["meters"]) if dq else int(total_meters),
         "data_from": dq["date_range"][0][:10] if dq else None,
         "data_to": dq["date_range"][1][:10] if dq else None,

@@ -6,6 +6,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import pandas as pd  # noqa: E402
 import streamlit as st  # noqa: E402
 
+from contracts.windows import active_windows  # noqa: E402
 from module_c import charts, data_access as da, ui  # noqa: E402
 
 ui.setup("Consumer fingerprints", "🧬")
@@ -33,7 +34,7 @@ if prof is not None:
     metric = c2.radio("Show", ["Average meter (mean_kw)", "Whole segment (total_kw)"], horizontal=True)
     m = "mean_kw" if metric.startswith("Average") else "total_kw"
     fig = charts.segment_profiles(prof[prof["day_type"] == day], iv, m)
-    shade = da.config()["windows"]["peak"]
+    shade = active_windows(da.manifest(), da.config())[0]
     charts.shade_window(fig, shade, iv, "Peak window")
     st.plotly_chart(fig, use_container_width=True)
     st.caption("Shaded band = 25th to 75th percentile of meters in the segment.")

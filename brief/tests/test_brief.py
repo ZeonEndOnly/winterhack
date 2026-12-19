@@ -87,3 +87,11 @@ def test_built_age_across_time_zones():
     # naive timestamps are taken as IST, and an age is never negative
     assert built_age("2026-12-19T10:30:00", now_utc).total_seconds() == 0
     assert built_age("2026-12-18T10:00:00", now_utc).days == 1
+
+
+def test_review_count_ignores_data_gaps():
+    import pandas as pd
+    from brief.facts import meters_to_review
+    an = pd.DataFrame({"meter_id": ["a", "b", "c", "d"], "score": [1.0, 0.9, 0.3, 1.0],
+                       "flag_type": ["missing_block", "sustained_night_load", "sudden_decrease", "unusual_profile"]})
+    assert meters_to_review(an) == 2

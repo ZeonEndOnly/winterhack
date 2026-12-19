@@ -6,7 +6,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import pandas as pd  # noqa: E402
 import streamlit as st  # noqa: E402
 
-from contracts.windows import slot_to_hhmm  # noqa: E402
+from contracts.windows import active_windows, slot_to_hhmm  # noqa: E402
 from module_c import api_client, charts, data_access as da, ui  # noqa: E402
 
 ui.setup("Peak Relief Simulator", "🎚️")
@@ -30,9 +30,10 @@ with st.sidebar:
     grp = st.selectbox("Who shifts", seg_groups, format_func=lambda g: labels.get(g, g))
     day = st.radio("Day type", ["weekday", "weekend"], horizontal=True)
     det = next((p for p in (pw or []) if p["group"] == "all" and p["day_type"] == day), None)
-    default_peak = cfg["windows"]["peak"]
-    pk = st.select_slider("Peak window", options=times[:-1], value=(default_peak[0], default_peak[1]))
-    dests = [tuple(d) for d in cfg["windows"]["offpeak_destinations"]]
+    default_peak, default_dest = active_windows(da.manifest(), cfg)
+    pk = st.select_slider("Peak window", options=times[:-1], value=(default_peak[0], default_peak[1]),
+                          help="Starts at the peak detected in the data")
+    dests = [default_dest] + [tuple(d) for d in cfg["windows"]["offpeak_destinations"] if tuple(d) != default_dest]
     dest = st.selectbox("Shift to", dests, format_func=lambda d: f"{d[0]}-{d[1]}")
     shift = st.slider("Share of peak-window use moved (%)", 0, 30, 10)
     part = st.slider("Participation (%)", 0, 100, 100, step=5) / 100

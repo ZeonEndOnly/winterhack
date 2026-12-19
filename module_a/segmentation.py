@@ -47,8 +47,15 @@ def label_segments(centroids: pd.DataFrame, overall: pd.Series) -> dict[int, tup
             name, desc = "Weekend-heavy", f"Weekend load {c['weekend_diff']:+.0%} vs weekdays."
         else:
             name, desc = "Mixed daytime users", f"Moderate load spread across the day (PAR {c['par']:.1f})."
-        used[name] = used.get(name, 0) + 1
-        labels[sid] = (name if used[name] == 1 else f"{name} {used[name]}", desc)
+        labels[sid] = (name, desc)
+        used.setdefault(name, []).append(sid)
+    # Same name twice: tell them apart by size instead of "2", "3" (heaviest first).
+    for name, sids in used.items():
+        if len(sids) > 1:
+            order = sorted(sids, key=lambda s: -float(centroids.loc[s, "avg_kw"]))
+            tags = ["heavier use", "lighter use"] if len(order) == 2 else [f"size rank {i + 1}" for i in range(len(order))]
+            for s, tag in zip(order, tags):
+                labels[s] = (f"{name}, {tag}", labels[s][1])
     return labels
 
 

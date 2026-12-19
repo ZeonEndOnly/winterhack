@@ -23,6 +23,11 @@ def _sidebar():
         producer = m.get("producer", "?")
         if producer == "mock":
             st.error("MOCK DATA. Numbers are synthetic, for building and demo only.")
+        ds = m.get("data_source")
+        if ds:
+            w = ds.get("window") or ["?", "?"]
+            st.info(f"**Public dataset**, historical readings (not live): {ds.get('source')}, "
+                    f"{w[0]} to {w[1]}. Licence {ds.get('licence')}, [{ds.get('doi')}](https://doi.org/{str(ds.get('doi', '')).removeprefix('doi:')}).")
         created = m.get("created_at", "")
         try:
             from brief.facts import built_age
