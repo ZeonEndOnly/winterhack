@@ -119,3 +119,26 @@ def test_explain_checker_rejects_changed_numbers():
     from surplus.explain import check
     assert check("arrives by 1:20 AM, 45 servings", "45 servings will arrive by 1:20 AM")
     assert not check("arrives by 1:20 AM, 45 servings", "about 50 servings by 1:20 AM")
+
+
+def test_fssai_splits_served_across_dishes_and_pages_fit():
+    items = [{"dish": f"Dish {k}", "servings": 20, "closes_at": "2026-12-20T01:10:00+05:30"} for k in range(9)]
+    rescue = {"id": "SS-MULTI", "created_at": "2026-12-19T23:40:00+05:30", "donor": {"name": "Ramesh"},
+              "venue": {"name": "Hall"}, "pickups": [],
+              "drops": [{"drop_id": "D1", "recipient": "Shelter", "recipient_id": "B", "servings": 180, "items": items,
+                         "delivered": {"at": "2026-12-20T00:20:00+05:30", "served": 170}}]}
+    rows = fssai.record(rescue)
+    got = [int(r["Quantity distributed"].split()[0]) for r in rows]
+    assert sum(got) == 170 and max(got) - min(got) <= 10     # shared, not 170 per dish
+    pypdf = pytest.importorskip("pypdf")
+    import io
+    reader = pypdf.PdfReader(io.BytesIO(fssai.pdf(rescue)))
+    text = "".join(p.extract_text() for p in reader.pages)
+    assert len(reader.pages) >= 2 and all(f"Item {k}:" in text for k in range(1, 10))
+
+
+def test_milk_sweets_and_meat_snacks_are_high_risk_and_meat_is_never_veg():
+    for name in ("Gulab Jamun", "Kaju Barfi", "Lamb Samosa", "Chicken 65"):
+        assert rules.risk_class(name) == "high", name
+    assert rules.looks_nonveg("Chicken Biryani") and rules.looks_nonveg("Egg curry")
+    assert not rules.looks_nonveg("Eggless cake") and not rules.looks_nonveg("Veg Pulao")

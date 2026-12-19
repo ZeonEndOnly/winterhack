@@ -96,23 +96,28 @@ def step_notify(rescue: dict) -> dict:
 
 
 def step_schedule_recheck(rescue: dict) -> dict:
-    """On AWS: one EventBridge Scheduler job just before the earliest open window closes."""
-    closes = [i["closes_at"] for d in rescue.get("drops", []) for i in d["items"]]
-    if not closes:
+    """On AWS: one EventBridge Scheduler job per drop, 5 minutes before that drop's earliest window closes."""
+    times = []
+    for d in rescue.get("drops", []):
+        at = max(min(parse(i["closes_at"]) for i in d["items"]) - timedelta(minutes=5), now() + timedelta(minutes=1))
+        times.append((d["drop_id"], at))
+    if not times:
         return rescue
-    at = parse(min(closes)) - timedelta(minutes=5)
-    rescue["recheck_at"] = iso(at)
+    rescue["recheck_at"] = iso(min(t for _, t in times))
     fn, role = os.environ.get("RECHECK_FUNCTION_ARN"), os.environ.get("SCHEDULER_ROLE_ARN")
     if fn and role:
-        try:
-            import boto3
-            boto3.client("scheduler").create_schedule(
-                Name=f"recheck-{rescue['id']}"[:64], ScheduleExpression=f"at({at.strftime('%Y-%m-%dT%H:%M:%S')})",
-                ScheduleExpressionTimezone="Asia/Kolkata", FlexibleTimeWindow={"Mode": "OFF"},
-                ActionAfterCompletion="DELETE",
-                Target={"Arn": fn, "RoleArn": role, "Input": json.dumps({"recheck": rescue["id"]})})
-        except Exception as e:  # noqa: BLE001
-            _log(rescue, "schedule_failed", error=type(e).__name__)
+        import boto3
+        sch = boto3.client("scheduler")
+        for drop_id, at in times:
+            try:
+                sch.create_schedule(
+                    Name=f"recheck-{rescue['id']}-{drop_id}"[:64],
+                    ScheduleExpression=f"at({at.strftime('%Y-%m-%dT%H:%M:%S')})",
+                    ScheduleExpressionTimezone="Asia/Kolkata", FlexibleTimeWindow={"Mode": "OFF"},
+                    ActionAfterCompletion="DELETE",
+                    Target={"Arn": fn, "RoleArn": role, "Input": json.dumps({"recheck": rescue["id"]})})
+            except Exception as e:  # noqa: BLE001
+                _log(rescue, "schedule_failed", drop=drop_id, error=type(e).__name__)
     return rescue
 
 
@@ -129,9 +134,18 @@ def recheck(rescue: dict) -> dict:
                 changed = True
     if changed:
         _log(rescue, "expired_drops")
-        if all(d["status"] in {"expired", "delivered", "rejected_at_pickup"} for d in rescue["drops"]):
-            rescue["status"] = "closed"
+        close_if_done(rescue)
     return rescue
+
+
+def close_if_done(rescue: dict) -> None:
+    """A rescue is closed once no drop is still moving; the donor's thank-you line counts delivered servings only."""
+    if rescue.get("drops") and all(d["status"] in {"expired", "delivered", "rejected_at_pickup"} for d in rescue["drops"]):
+        rescue["status"] = "closed"
+        served = sum(d.get("delivered", {}).get("served", 0) for d in rescue["drops"])
+        if served:
+            from .fssai import receipt_line
+            rescue["receipt"] = receipt_line(rescue)
 
 
 STEPS = {"triage": step_triage, "match": step_match, "dispatch": step_dispatch, "notify": step_notify,

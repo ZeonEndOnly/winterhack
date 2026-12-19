@@ -89,19 +89,55 @@ def test_bootstrap_says_what_is_on(call):
 
 
 def test_step_function_entry_points_match_local_run(call):
-    """The Step Functions path (one Lambda call per step) gives the same result as the local run."""
-    from surplus.api import create_rescue, handler
+    """The Step Functions path (one Lambda call per step) gives the same drops as the local run."""
+    import copy
+    from surplus import workflow
+    from surplus.api import _clean_dishes, _clean_venue, handler
     from surplus.store import get_store
-    import surplus.api as api_mod
-    r = create_rescue({"donor": {"name": "X"}, "venue": VENUE, "dishes": DISHES[:1]})
-    s = get_store()
-    fresh = {**r, "id": "SS-STEP01", "status": "posted", "drops": [], "timeline": []}
-    fresh["dishes"] = [{k: v for k, v in d.items() if k not in ("risk", "window", "routable")} for d in r["dishes"]]
-    s.put_rescue(fresh)
+    posted = {"id": "SS-STEP01", "created_at": "2026-12-19T23:40:00+05:30", "status": "posted",
+              "donor": {"name": "X"}, "venue": _clean_venue(VENUE), "dishes": _clean_dishes(DISHES),
+              "pickups": [], "timeline": []}
+    expected = workflow.run_all(copy.deepcopy(posted))         # local run, not saved
+    get_store().put_rescue(posted)
     for step in ("triage", "match", "dispatch", "notify", "schedule_recheck"):
         out = handler({"step": step, "rescue_id": "SS-STEP01"})
-    assert out["status"] == "dispatched"
-    assert [d["servings"] for d in s.get_rescue("SS-STEP01")["drops"]] != []
+        assert out["rescue_id"] == "SS-STEP01"
+    got = get_store().get_rescue("SS-STEP01")
+    key = lambda r: [(d["recipient_id"], d["servings"], d.get("volunteer_id"), d["status"]) for d in r["drops"]]
+    assert got["drops"] and key(got) == key(expected) and got["unplaced"] == expected["unplaced"]
+
+
+def test_pickup_after_window_is_refused_and_remembered(call, monkeypatch):
+    c, r = call("POST", "/api/rescues", {"donor": {"name": "X"}, "venue": VENUE, "dishes": DISHES[:1]})
+    d = r["drops"][0]
+    monkeypatch.setenv("SURPLUS_FAKE_NOW", "2026-12-20T01:30:00+05:30")      # biryani window closed at 01:20
+    c, e = call("POST", f"/api/rescues/{r['id']}/drops/{d['drop_id']}/pickup", {"food_ok": True})
+    assert c == 400 and "closed" in e["error"]
+    c, r2 = call("GET", f"/api/rescues/{r['id']}")
+    assert r2["drops"][0]["status"] == "expired"
+
+
+def test_bad_inputs_are_400_not_500(call):
+    c, r = call("POST", "/api/rescues", {"donor": {"name": "X"}, "venue": VENUE, "dishes": DISHES[:1]})
+    d = r["drops"][0]
+    c, e = call("POST", f"/api/rescues/{r['id']}/drops/{d['drop_id']}/pickup", {"food_ok": True, "temp_c": "hot"})
+    assert c == 400 and "temperature" in e["error"]
+    c, e = call("POST", "/api/estimate", {"image_b64": "not base64!!"})
+    assert c == 400
+
+
+def test_every_drop_gets_its_own_recheck_time():
+    from surplus import workflow
+    r = {"id": "SS-T", "drops": [
+        {"drop_id": "D1", "items": [{"closes_at": "2026-12-20T01:00:00+05:30"}]},
+        {"drop_id": "D2", "items": [{"closes_at": "2026-12-20T03:00:00+05:30"}]}]}
+    import os
+    os.environ["SURPLUS_FAKE_NOW"] = "2026-12-19T23:40:00+05:30"
+    try:
+        out = workflow.step_schedule_recheck(r)
+    finally:
+        del os.environ["SURPLUS_FAKE_NOW"]
+    assert out["recheck_at"].startswith("2026-12-20T00:55")
 
 
 def test_dynamo_store_roundtrip(monkeypatch):
@@ -123,3 +159,34 @@ def test_dynamo_store_roundtrip(monkeypatch):
         assert s.get_rescue("SS-1")["x"] == 1.5 and len(s.list_rescues()) == 1
         s.put_donation({"id": "SS-1#D1", "delivered_at": "2026-12-20T00:30:00+05:30", "rows": []})
         assert [x["id"] for x in s.donations()] == ["SS-1#D1"]
+        s.reset()
+        assert s.list_rescues() == [] and s.donations() == [] and len(s.recipients()) == 10
+
+
+def test_meat_is_never_sent_as_veg_and_type_is_required(call):
+    dish = {"name": "Chicken Biryani", "veg": True, "servings": 45, "cooked_at": "2026-12-19T23:20:00+05:30"}
+    c, r = call("POST", "/api/rescues", {"donor": {"name": "X"}, "venue": VENUE, "dishes": [dish]})
+    assert c == 201 and r["dishes"][0]["veg"] is False
+    seed = {x["id"]: x for x in call("GET", "/api/bootstrap")[1]["recipients"]}
+    assert all(seed[d["recipient_id"]]["accepts_nonveg"] for d in r["drops"])
+    c, e = call("POST", "/api/rescues", {"venue": VENUE, "dishes": [{k: v for k, v in dish.items() if k != "veg"}]})
+    assert c == 400 and "veg or non-veg" in e["error"]
+
+
+def test_late_delivery_is_refused(call, monkeypatch):
+    c, r = call("POST", "/api/rescues", {"donor": {"name": "X"}, "venue": VENUE, "dishes": DISHES[:1]})
+    d = r["drops"][0]
+    call("POST", f"/api/rescues/{r['id']}/drops/{d['drop_id']}/pickup", {"food_ok": True})
+    monkeypatch.setenv("SURPLUS_FAKE_NOW", "2026-12-20T05:00:00+05:30")
+    c, e = call("POST", f"/api/rescues/{r['id']}/drops/{d['drop_id']}/deliver", {"served": 10})
+    assert c == 400
+    c, r2 = call("GET", f"/api/rescues/{r['id']}")
+    assert r2["drops"][0]["status"] == "expired" and "delivered" not in r2["drops"][0]
+
+
+def test_pickup_too_close_to_the_limit_is_refused(call, monkeypatch):
+    c, r = call("POST", "/api/rescues", {"donor": {"name": "X"}, "venue": VENUE, "dishes": DISHES[:1]})
+    d = r["drops"][0]
+    monkeypatch.setenv("SURPLUS_FAKE_NOW", "2026-12-20T01:10:00+05:30")      # closes 01:20, margin 15 min
+    c, e = call("POST", f"/api/rescues/{r['id']}/drops/{d['drop_id']}/pickup", {"food_ok": True})
+    assert c == 400 and "Not enough time" in e["error"]

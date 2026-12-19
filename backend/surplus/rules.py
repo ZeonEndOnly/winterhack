@@ -4,7 +4,8 @@ Rule (conservative, to be confirmed with the NGO partner before it is claimed in
 * Cooked food is safe for a limited time once it is out of hot holding. The clock starts when the dish left the
   heat (or when it was cooked, if it was never kept hot).
 * High-risk dishes (rice, dairy, meat, egg, fish, gravies with curd) get 2 hours. Medium-risk (dal, sabzi,
-  curries without dairy) get 2 hours. Low-risk dry items (roti, puri, fried snacks, dry sweets) get 4 hours.
+  curries without dairy) get 2 hours. Low-risk dry items (roti, puri, veg fried snacks, sweets without milk) get 4 hours.
+  Milk sweets (gulab jamun, barfi, peda) count as high risk.
 * A pickup is only planned if the food can reach the recipient with a safety margin before the window closes.
 * Once a window has closed, routing is blocked. Nothing overrides this, including the caterer or the AI.
 """
@@ -23,15 +24,25 @@ MIN_USEFUL_MIN = 20             # below this, there is no realistic time to pick
 # Keyword lists, checked in order high -> medium -> low. Unknown dishes default to high (fail safe).
 _HIGH = ["rice", "biryani", "biriyani", "pulao", "pulav", "khichdi", "pongal", "curd", "dahi", "raita", "paneer",
          "kheer", "payasam", "halwa", "rabdi", "rasmalai", "basundi", "milk", "cream", "malai", "makhani", "khoya", "kulfi",
-         "egg", "chicken", "mutton", "fish", "prawn", "meat", "keema", "kebab", "korma", "butter masala",
+         "egg", "chicken", "mutton", "lamb", "goat", "beef", "pork", "ham", "sausage", "fish", "prawn", "shrimp",
+         "crab", "meat", "keema", "kebab", "kabab", "tikka", "korma", "butter masala", "gulab jamun", "barfi", "burfi",
+         "peda", "kalakand", "rasgulla", "rasagulla", "sandesh", "cham cham", "milk cake", "kova", "khova",
          "kadhi", "custard", "ice cream", "shrikhand", "lemon rice", "curd rice", "bisi bele", "fried rice", "noodles",
          "manchurian", "salad", "chutney", "pachadi"]
 _MEDIUM = ["dal", "daal", "sambar", "sambhar", "rasam", "curry", "sabzi", "sabji", "subzi", "chole", "chana",
            "rajma", "aloo", "gobi", "bhindi", "kofta", "gravy", "kootu", "poriyal", "avial", "veg", "pav bhaji",
            "upma", "idli", "dosa", "vada sambar"]
 _LOW = ["roti", "chapati", "naan", "kulcha", "paratha", "puri", "poori", "bhatura", "papad", "pakora", "samosa",
-        "vada", "bonda", "mixture", "namkeen", "laddu", "laddoo", "mysore pak", "barfi", "burfi", "jalebi",
-        "gulab jamun", "boondi", "chikki", "bread", "bun", "cake", "cookies", "biscuit", "murukku", "chakli"]
+        "vada", "bonda", "mixture", "namkeen", "laddu", "laddoo", "mysore pak", "jalebi",
+        "boondi", "chikki", "bread", "bun", "cookies", "biscuit", "murukku", "chakli"]
+# Words that mean the dish is not vegetarian, whatever the form says (fail safe for veg-only places).
+NONVEG = ["egg", "chicken", "mutton", "lamb", "goat", "beef", "pork", "ham", "sausage", "fish", "prawn", "shrimp",
+          "crab", "meat", "keema", "kheema", "non veg", "nonveg", "non-veg"]
+
+
+def looks_nonveg(dish_name: str) -> bool:
+    n = re.sub(r"[^a-z ]", " ", dish_name.lower())
+    return any(re.search(rf"\b{re.escape(w.replace('-', ' '))}\b", n) for w in NONVEG)
 
 
 def risk_class(dish_name: str) -> str:

@@ -25,16 +25,6 @@ def _plain(o):
     return o
 
 
-def _ddb(o):
-    if isinstance(o, float):
-        return Decimal(str(o))
-    if isinstance(o, list):
-        return [_ddb(x) for x in o]
-    if isinstance(o, dict):
-        return {k: _ddb(v) for k, v in o.items() if v is not None}
-    return o
-
-
 class LocalStore:
     def __init__(self, path: str | None = None):
         self.path = Path(path or os.environ.get("SURPLUS_LOCAL_DB", "local_db.json"))
@@ -136,6 +126,13 @@ class DynamoStore:
 
     def donations(self) -> list[dict]:
         return sorted(self._all("DONATION"), key=lambda r: r["delivered_at"])
+
+    def reset(self):
+        """Delete all rescues and donation records (demo data) and reload recipients and volunteers."""
+        for pk in ("RESCUE", "DONATION"):
+            for item in self._all(pk):
+                self.t.delete_item(Key={"pk": pk, "sk": item["id"]})
+        self.seed()
 
     def seed(self):
         s = load_seed()

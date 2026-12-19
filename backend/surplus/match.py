@@ -95,7 +95,7 @@ def allocate(dishes: list[dict], ranked: list[dict], used: dict[str, int] | None
             used[rid] = used.get(rid, 0) + take
             left -= take
             drop = drops.setdefault(rid, {"recipient_id": rid, "recipient": r["name"], "type": r.get("type"),
-                                          "lat": r["lat"], "lon": r["lon"], "arrive_by": c["arrive_at"],
+                                          "area": r.get("area"), "lat": r["lat"], "lon": r["lon"], "arrive_by": c["arrive_at"],
                                           "km": c["leg"]["km"], "drive_min": c["leg"]["minutes"],
                                           "route_source": c["leg"]["source"], "cold_priority": c["cold_priority"],
                                           "items": [], "servings": 0, "status": "planned"})
@@ -119,7 +119,7 @@ def why(drop: dict) -> str:
     """'Why this shelter?' in plain words, built from the numbers (the AI may reword it, never change it)."""
     first_close = min(i["closes_at"] for i in drop["items"])
     parts = [f"{drop['recipient']} is {drop['km']:.1f} km away (about {drop['drive_min']:.0f} min)",
-             f"has room for {drop['servings']} servings tonight",
+             f"will take {drop['servings']} servings tonight",
              f"and the food arrives by {hhmm(parse(drop['arrive_by']))}, before the earliest dish window closes at "
              f"{hhmm(parse(first_close))}"]
     s = ", ".join(parts) + "."
@@ -134,11 +134,12 @@ def dispatch(venue: dict, drops: list[dict], volunteers: list[dict], at: datetim
     busy: set[str] = set()
     # Most urgent drop first (earliest closing window), then the biggest.
     for dr in sorted(drops, key=lambda d: (min(i["closes_at"] for i in d["items"]), -d["servings"])):
-        options = []
+        options, too_small = [], 0
         for v in volunteers:
             if not v.get("available", True) or v["id"] in busy:
                 continue
             if VEHICLE_SERVINGS.get(v.get("vehicle", "bike"), 30) < dr["servings"]:
+                too_small += 1
                 continue
             to_venue = geo.travel(_loc(v), _loc(venue))["minutes"]
             arrive = at + timedelta(minutes=to_venue + geo.HANDOVER_MIN + dr["drive_min"])
@@ -152,7 +153,9 @@ def dispatch(venue: dict, drops: list[dict], volunteers: list[dict], at: datetim
                       volunteer_eta_min=round(to_venue), arrive_by=iso(arrive), status="dispatched")
             dr["why"] = why(dr)
         else:
+            why_not = (f"No free volunteer has a vehicle big enough for {dr['servings']} servings"
+                       if too_small and not options else
+                       f"No free volunteer can deliver it {SAFETY_MARGIN_MIN} min before the window closes")
             dr.update(volunteer_id=None, volunteer=None, status="needs_volunteer",
-                      note=f"No free volunteer can reach it {SAFETY_MARGIN_MIN} min before the window closes. "
-                           "The recipient can collect it themselves.")
+                      note=why_not + ". The recipient can collect it themselves.")
     return drops

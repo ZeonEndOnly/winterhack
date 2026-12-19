@@ -196,8 +196,8 @@ Resources:
       Type: EXPRESS
       Name: !Sub "${AWS::StackName}-rescue"
       Logging:
-        Level: ERROR
-        IncludeExecutionData: false
+        Level: ALL                  # needed to open each Express execution's graph in the console (demo shot)
+        IncludeExecutionData: true  # inputs/outputs are only the rescue id and status
         Destinations:
           - CloudWatchLogsLogGroup: { LogGroupArn: !GetAtt WorkflowLogs.Arn }
       Policies:
@@ -294,7 +294,7 @@ Resources:
             Statement:
               - Effect: Allow
                 Action: [iam:AttachRolePolicy, iam:DetachRolePolicy]
-                Resource: "*"
+                Resource: [!GetAtt ApiFunctionRole.Arn, !GetAtt WorkflowFunctionRole.Arn]
 
   UsageBudget:
     Type: AWS::Budgets::Budget

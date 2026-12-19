@@ -11,7 +11,7 @@ The handover lists five stages: **post/estimate → triage → match → dispatc
 | Estimate | Before posting, while the caterer is still on the form | `POST /api/estimate` (API Lambda, Bedrock optional) | The caterer must confirm the AI's guess **before** anything is decided, so it cannot be inside the workflow |
 | Triage → Match → Dispatch → Notify → ScheduleRecheck | Seconds after the caterer taps Post | **Step Functions EXPRESS workflow `RescueWorkflow`**, started with `StartSyncExecution` | The caterer needs the answer on screen right away. Express sync returns the result in about a second |
 | Confirm (pickup, delivery) | 10 minutes to 2 hours later, by a person | `POST /api/rescues/{id}/drops/{Dn}/pickup` and `/deliver` | Humans confirm at their own pace. An Express workflow can't wait longer than 5 minutes |
-| Expire what nobody picked up | Just before a dish's window closes | **EventBridge Scheduler** one-time schedule → workflow Lambda `{"recheck": id}` | A timer, not a poll; it deletes itself after running |
+| Expire what nobody picked up | 5 min before each drop's earliest window closes | **EventBridge Scheduler**, one one-time schedule per drop → workflow Lambda `{"recheck": id}` | A timer, not a poll; each deletes itself after running |
 
 ```mermaid
 stateDiagram-v2
@@ -20,10 +20,11 @@ stateDiagram-v2
   posted --> matched: Match
   matched --> dispatched: Dispatch (volunteer found)
   matched --> needs_volunteer: Dispatch (nobody free)
-  dispatched --> picked_up: volunteer ticks 3 safety checks
+  dispatched --> picked_up: 3 safety checks, and food can still arrive 15 min before closing
   dispatched --> rejected_at_pickup: volunteer marks "not safe"
   dispatched --> expired: Scheduler recheck, window closing
-  picked_up --> delivered: servings + optional photo
+  picked_up --> delivered: servings + optional photo, before the window closes
+  picked_up --> expired: delivery attempted after the window closed
   delivered --> [*]: FSSAI DONATION item written
 ```
 
@@ -50,13 +51,15 @@ flowchart TD
 | Match | `{"step":"match",...}` | RESCUE, all RECIPIENT, tonight's load (RESCUEs from the last 12 h), Open-Meteo min temp, Amazon Location routes | `drops[]`, `unplaced[]`, `cold_night` | `{rescue_id, status}` |
 | Dispatch | `{"step":"dispatch",...}` | RESCUE, all VOLUNTEER, busy volunteers tonight | each drop's `volunteer`, `status`, `why`; rescue `summary` | `{rescue_id, status}` |
 | Notify | `{"step":"notify",...}` | RESCUE | SNS publish (email to volunteers) | `{rescue_id, status}` |
-| ScheduleRecheck | `{"step":"schedule_recheck",...}` | RESCUE | Scheduler schedule `recheck-<id>` (Asia/Kolkata, deletes itself after running); rescue `recheck_at` | `{rescue_id, status}` |
+| ScheduleRecheck | `{"step":"schedule_recheck",...}` | RESCUE | One Scheduler schedule per drop, `recheck-<id>-<Dn>` (Asia/Kolkata, deletes itself after running); rescue `recheck_at` = the first one | `{rescue_id, status}` |
 
 Design choices:
 
 - **Every step loads and saves the rescue by id.** State passed between steps stays tiny (`rescue_id`, `status`), well under the 256 KB limit, and any step can be re-run alone.
 - **Each step retries** Lambda service errors and throttling twice (1 s, then 2 s). Our account allows only 10 concurrent Lambdas, so throttling is the most likely failure.
 - **Same code locally.** Without `STATE_MACHINE_ARN`, the API runs the same five step functions in order (`workflow.run_all`). A test checks that calling the step entry points one by one gives the same result as the local run.
+- **Fallback:** if `StartSyncExecution` is throttled or fails, the API Lambda runs the same five steps itself and records `workflow_fallback` in the timeline.
+- **Logging is ALL with execution data**, because Express runs only appear in the console's execution list when logged. The data logged is just the rescue id and status.
 - **Express, not Standard:** about $1 per million requests vs $25 per million state transitions, synchronous result, and logs go to CloudWatch Logs. For the video, open the execution in the console to see the graph.
 
 ## 3. DynamoDB: one table, on-demand
@@ -89,7 +92,7 @@ Why everything sits under a few partition keys: at hackathon volume (tens of res
 ```json
 {
   "id": "SS-31DB43", "created_at": "2026-12-20T00:40:00+05:30", "status": "dispatched",
-  "donor": {"name": "Ravi Caterers (persona)"},
+  "donor": {"name": "Ramesh Caterers (persona)"},
   "venue": {"name": "Sri Lakshmi Function Hall (mock)", "address": "Benz Circle, Vijayawada", "lat": 16.497, "lon": 80.656},
   "dishes": [{
     "name": "Paneer butter masala", "veg": true, "servings": 60,
@@ -108,7 +111,7 @@ Why everything sits under a few partition keys: at hackathon volume (tens of res
 
 ```json
 {"pk": "DONATION", "sk": "SS-31DB43#D1",
- "doc": "{\"rescue_id\": \"SS-31DB43\", \"drop_id\": \"D1\", \"recipient_id\": \"R03\", \"served\": 60, \"delivered_at\": \"2026-12-20T01:10:00+05:30\", \"rows\": [{\"Donor name\": \"Ravi Caterers (persona)\", \"Food distribution organisation\": \"...\", \"Product name\": \"Paneer butter masala\", \"Quantity donated\": \"...\", \"Food temperature\": \"...\"}]}"}
+ "doc": "{\"rescue_id\": \"SS-31DB43\", \"drop_id\": \"D1\", \"recipient_id\": \"R03\", \"served\": 60, \"delivered_at\": \"2026-12-20T01:10:00+05:30\", \"rows\": [{\"Donor name\": \"Ramesh Caterers (persona)\", \"Food distribution organisation\": \"...\", \"Product name\": \"Paneer butter masala\", \"Quantity donated\": \"...\", \"Food temperature\": \"...\"}]}"}
 ```
 
 ## 4. Other stores

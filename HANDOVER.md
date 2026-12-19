@@ -18,7 +18,7 @@ Vishnu is handing this over to the rest of the team. This file is everything you
 
 ## 2. What is built and working
 
-All of this runs locally today, with **24 passing tests** and a full browser run (post → pickup → deliver → Tonight, desktop and mobile, no JS errors).
+All of this runs locally today, with **32 passing tests** and a full browser run (post → pickup → deliver → Tonight, desktop and mobile, no JS errors).
 
 | Area | Status | File |
 | --- | --- | --- |
@@ -28,7 +28,8 @@ All of this runs locally today, with **24 passing tests** and a full browser run
 | Cold-night priority (live Open-Meteo min temp ≤ 10 °C) | Done | `backend/surplus/weather.py` |
 | Travel time (Amazon Location, labelled estimate fallback) | Done | `backend/surplus/geo.py` |
 | Photo estimate via Bedrock (optional) | Done, but Bedrock is blocked on our account | `backend/surplus/estimate.py` |
-| "Why this place" reword with number check (optional) | Done | `backend/surplus/explain.py` |
+| "Why this place" reword with number check (optional) | Backend only; the web app doesn't call it yet | `backend/surplus/explain.py` |
+| Veg fail-safe, pickup/delivery time checks | Done | `rules.py`, `api.py` |
 | FSSAI Schedule 2 record + PDF | Done | `backend/surplus/fssai.py` |
 | Muhurtham calendar (real VedicFeed dates) | Done | `backend/surplus/forecast.py`, `data/muhurtham.json` |
 | Impact (delivered drops only) | Done | `backend/surplus/impact.py` |
@@ -78,7 +79,7 @@ Tests: `cd backend && pip install -r requirements-dev.txt && pytest -q`
 - `UsageBudget` ($10 by default, credits not counted): emails at 50% and 100%. At 100%, a **Budget Action attaches a deny policy** that cuts Bedrock and Location from both functions.
 - `RealMoneyBudget` ($1, real money only): alert at 1%, same deny action. If anything ever tries to bill a card, you hear about it right away.
 - Everything else (Lambda, API Gateway, DynamoDB on-demand, Step Functions Express, S3, SNS email, Scheduler) costs cents at demo volume.
-- API Gateway is throttled to 20 req/s (burst 10). Photos are deleted after 30 days.
+- API Gateway is throttled to 10 requests a second (bursts of 20). Photos are deleted after 30 days.
 
 ---
 
@@ -114,6 +115,7 @@ What the script does: builds `build/lambda` (backend + web + data), creates a pr
 | `ROLLBACK_COMPLETE` | Delete the failed stack (`--destroy`) and run again |
 | Budgets action error | Budgets need the account's billing access; if it blocks the deploy, comment out `CutPaidOnUsage` and `CutPaidOnRealMoney` in the template, deploy, and set a budget by hand in the Billing console |
 | Concurrency error | Another stack is using the 10 slots; check Lambda console |
+| Location suddenly shows "estimate" right after deploy | The usage budget counts the whole account this month, including the old GRID DNA server. If that's already over $10, the budget action cuts Location at once. Redeploy with `--usage-budget 30` (credits still cover it; the $1 real-money budget still guards cash) |
 
 ### What to show in the video from AWS
 
@@ -148,6 +150,12 @@ Priority order. Stop adding features at 6 PM, whatever happens.
 - [ ] Architecture slide (one image) for the video: reuse the mermaid diagram from the README (render at mermaid.live).
 - [ ] Short GIF of the flow at the top of the README.
 
+### Known gaps (say them honestly if asked)
+
+- No login: anyone with the link can post or mark pickups. Throttling and the budgets limit the damage.
+- The vessel photo is saved only when "Estimate from photo" is pressed, and photos aren't shown in the app.
+- Not checked against sources yet: the muhurtham dates (VedicFeed) and the food-waste percentages. Open the links in the README once before quoting them.
+
 ### Don't do tonight
 
 - WhatsApp intake, pre-event predictor, cook-less advisor, QR certificates, leaderboards. They are in the "planned" column. Adding them half-built hurts the execution score.
@@ -164,19 +172,23 @@ Priority order. Stop adding features at 6 PM, whatever happens.
 
 ## 6. Video script (under 3 minutes)
 
-Record the app with `SURPLUS_FAKE_NOW` set to 00:40 so the clock matches the story. Every number on screen comes from the app; do not edit numbers in post.
+Record the app with `SURPLUS_FAKE_NOW` set to 00:40 so the clock matches the story (the page follows the server's clock). Every number on screen comes from the app; do not edit numbers in post.
+
+Before recording, start with fresh data so every volunteer is free: locally delete `backend/local_db.json`; on AWS run `python scripts/deploy.py --profile jetstreamhacker --reset-demo`. Don't name a calendar date in the voice-over: the app correctly says there are no muhurtham dates until 15 Jan (kharmas).
+
+A tip for a clean result card: with the mock volunteers, one drop over 30 servings may show "still needs a volunteer" (only the car and the auto carry more than 30). That is honest; either show it ("the shelter can collect it") or keep each dish under about 120 servings.
 
 | Time | Shot | Voice-over |
 | --- | --- | --- |
-| 0:00–0:15 | Dark wedding hall / vessels (stock or own footage), clock 12:40 AM | "12:40 AM, a wedding in Vijayawada. Ravi the caterer has 40 kilos of biryani, dal and paneer. The hall wants the vessels back. Two kilometres away, a night shelter has no dinner." |
-| 0:15–0:45 | Phone: Post surplus, photo, dishes, cooking times, kept hot | "Ravi takes a photo and confirms the dishes. That's all he types." |
-| 0:45–1:15 | Result card: countdown per dish, one dish blocked, drops to 3–4 places, "cold night 9 °C, Open-Meteo" | "The safety rule — not the AI — gives each dish a countdown. [Read the real minutes off the screen.] Anything too close to closing is blocked. Tonight is 9 degrees, so shelters and street clusters go first." |
+| 0:00–0:15 | Dark wedding hall / vessels (stock or own footage), clock 12:40 AM | "12:40 AM, a wedding night in Vijayawada. Ramesh the caterer has 40 kilos of biryani, dal and paneer. The hall wants the vessels back. Two kilometres away, a night shelter has no dinner." |
+| 0:15–0:45 | Phone: Post surplus, photo, dishes, cooking times, kept hot | "Ramesh takes a photo and confirms the dishes. That's all he types." |
+| 0:45–1:15 | Result card: countdown per dish, one dish blocked, drops to 3–4 places, the Tonight weather card | "The safety rule — not the AI — gives each dish a countdown. [Read the real minutes off the screen.] Anything too close to closing is blocked. On a cold night — under 10 degrees on the live Open-Meteo forecast — shelters and street clusters go first." If you record with `SURPLUS_FAKE_MIN_C=9`, the card says "demo override": say "here we've set a cold night for the demo". Vijayawada's real forecast low is around 21 °C, so never say "tonight is 9 degrees". |
 | 1:15–1:45 | Step Functions graph in the console, then SNS email on a phone | "Every rescue runs as one AWS Step Functions workflow: triage, match, dispatch, notify. The volunteer gets the alert, and EventBridge sets a timer to expire anything not picked up." |
 | 1:45–2:10 | Volunteer: pickup checks, deliver, FSSAI PDF | "At pickup the volunteer checks the food. On delivery, the FSSAI donation record the 2019 surplus-food regulations require is filed automatically." |
 | 2:10–2:35 | Tonight tab: meals delivered, muhurtham calendar | "Meals delivered tonight. And the next auspicious wedding dates, so NGOs know which nights will be busy." |
 | 2:35–2:55 | Architecture slide + "built vs planned" | "API Gateway, Lambda, Step Functions, DynamoDB, S3, SNS, EventBridge, Amazon Location, with a budget kill-switch. Recipients are mock data today. Robin Hood Army and No Food Waste supply the people — we're the layer they plug into." |
 
-Say "Ravi is a persona" or show "(mock)" labels on screen once. Show the data source labels (Open-Meteo, VedicFeed) on screen.
+Say "Ramesh is a persona" or show "(mock)" labels on screen once. Show the data source labels (Open-Meteo, VedicFeed) on screen.
 
 ---
 
@@ -213,7 +225,8 @@ Say "Ravi is a persona" or show "(mock)" labels on screen once. Show the data so
 
 ## 10. How the code fits together (for whoever edits it)
 
-- `api.py` `handler()` takes API Gateway HTTP API v2 events and also direct invokes: `{"step": ..., "rescue_id": ...}` from Step Functions, `{"seed": true}` from the deploy script, `{"recheck": id}` from the Scheduler.
+- `api.py` `handler()` takes API Gateway HTTP API v2 events and also direct invokes: `{"step": ..., "rescue_id": ...}` from Step Functions, `{"seed": true}` and `{"reset_demo": true}` from the deploy script, `{"recheck": id}` from the Scheduler.
+- If Step Functions is throttled or fails, `create_rescue` runs the same steps inside the API Lambda and writes `workflow_fallback` in the rescue's timeline, so the caterer still gets an answer.
 - `create_rescue` runs the Step Functions state machine synchronously when `STATE_MACHINE_ARN` is set, otherwise the same steps in-process (`workflow.run_all`). Same code path, so local behaviour equals AWS behaviour.
 - `store.get_store()` picks DynamoDB when `TABLE_NAME` is set, else the local JSON file.
 - To change the safety window: `rules.py` (`WINDOW_HOURS`, `SAFETY_MARGIN_MIN`). To change ranking: `match.py`. Add a test in `backend/tests/` for any rule change.

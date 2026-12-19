@@ -1,10 +1,10 @@
 # Shaadi Surplus
 
-**It is 12:40 AM at a wedding hall in Vijayawada. The guests have gone. Ravi, the caterer, is standing next to 40 kg of biryani, dal and paneer, and the cleaning crew wants the vessels back. If nobody takes the food in the next hour, it goes in the bin. Two kilometres away, a night shelter has 60 people and no dinner.**
+**It is 12:40 AM at a wedding hall in Vijayawada. The guests have gone. Ramesh, the caterer, is standing next to 40 kg of biryani, dal and paneer, and the cleaning crew wants the vessels back. If nobody takes the food in the next hour, it goes in the bin. Two kilometres away, a night shelter has 60 people and no dinner.**
 
-Shaadi Surplus gives Ravi one decision: **"Is this food still safe, and where should it go right now?"** He takes a photo, confirms the dishes, and gets back a countdown per dish, the shelters that can take it, and a volunteer on the way. A hard food-safety rule decides. AI only helps with the typing.
+Shaadi Surplus gives Ramesh one decision: **"Is this food still safe, and where should it go right now?"** He takes a photo, confirms the dishes, and gets back a countdown per dish, the shelters that can take it, and a volunteer on the way. A hard food-safety rule decides. AI only helps with the typing.
 
-> Ravi is a persona, not a real person. Recipients and volunteers in the demo are mock data placed in real Vijayawada localities, and are labelled "(mock)" in the app.
+> Ramesh is a persona, not a real person. Recipients and volunteers in the demo are mock data placed in real Vijayawada localities, and are labelled "(mock)" in the app.
 
 Built for **WeMakeDevs x AWS Winter Hacks 2026** (theme: winter and the festive season). India's winter is peak wedding season, weddings end around 11 PM to 1 AM, and that is exactly when night shelters need hot food and volunteers are asleep.
 
@@ -31,7 +31,9 @@ Built for **WeMakeDevs x AWS Winter Hacks 2026** (theme: winter and the festive 
 
 | Decision | Who makes it | Where |
 | --- | --- | --- |
-| Is a dish still safe to route? | Rule: 2 h window for high and medium risk, 4 h for low risk; clock starts at off-heat time if kept hot, else at cooking time; arrival must be 15 min before the window closes; under 35 min left counts as "closing" and is not routed; unknown dishes count as high risk | `backend/surplus/rules.py` |
+| Is a dish still safe to route? | Rule: 2 h window for high and medium risk (rice, dairy and milk sweets, meat, egg, gravies), 4 h for low risk (roti, veg fried snacks, sweets without milk); clock starts at off-heat time if kept hot, else at cooking time; arrival must be 15 min before the window closes; under 35 min left counts as "closing" and is not routed; unknown dishes count as high risk | `backend/surplus/rules.py` |
+| Can meat, fish or egg go to a veg-only place? | Never: a dish whose name says chicken, mutton, egg, fish and so on is treated as non-veg even if the form says veg, and every dish must be marked veg or non-veg | `rules.looks_nonveg`, `api.py` |
+| Can the volunteer still pick up / deliver? | Pickup is refused unless the food can reach the shelter 15 min before its window closes; delivery after the window closes is refused and the drop is marked expired | `api.py` |
 | Which places get how much | Scoring code: veg rules, open hours, capacity left tonight, travel minutes, cold-night bonus (25 min) for shelters and street clusters, small-capacity penalty, max 4 drops | `backend/surplus/match.py` |
 | Which volunteer goes | Most urgent drop first, nearest free volunteer whose vehicle fits (bike/scooter 30, auto 80, car 120, van 300 servings) | `backend/surplus/match.py` |
 | Was it safe at pickup | The volunteer, with 3 checks | web app + `api.py` |
@@ -65,13 +67,13 @@ flowchart LR
 
 | Service | Job in Shaadi Surplus |
 | --- | --- |
-| **API Gateway (HTTP API)** | Public entry point. Throttled at 20 req/s, burst 10 |
+| **API Gateway (HTTP API)** | Public entry point. Throttled at 10 requests a second, bursts of 20 |
 | **Lambda** (2 functions) | `api`: serves the web app and the JSON API. `workflow`: runs each Step Functions step |
 | **Step Functions (EXPRESS)** | Every rescue runs Triage → Routable? → Match → Dispatch → Notify → ScheduleRecheck. The execution graph is the demo shot that shows AWS doing the work |
 | **DynamoDB** | Rescues, recipients, volunteers (pk/sk single table, on-demand) |
 | **S3** | Vessel and delivery photos, private, deleted after 30 days |
 | **SNS** | Email to volunteers when a drop is assigned |
-| **EventBridge Scheduler** | One-time timer just before a rescue window closes; expires drops nobody picked up |
+| **EventBridge Scheduler** | One one-time timer per drop, 5 minutes before its window closes; expires drops nobody picked up |
 | **Amazon Location Service** | Road travel time to each recipient. If it fails, the app uses a labelled estimate (straight line × 1.35 at 22 km/h) |
 | **Bedrock** (optional) | Photo → dish suggestion; reword of the "why this place" line. Guardrail attached |
 | **AWS Budgets + Budget Actions** | Cost limit: alerts, and if spend passes the limit, a deny policy cuts Bedrock and Location from the functions automatically |
@@ -96,7 +98,7 @@ Useful environment variables:
 | --- | --- |
 | `PORT` | Port (default 8000) |
 | `SURPLUS_FAKE_NOW` | Pretend time, e.g. `2026-12-19T23:40:00+05:30`, for recording the 12:40 AM demo in daytime |
-| `SURPLUS_FAKE_MIN_C` | Pretend tonight's minimum temperature (e.g. `9` forces a cold night) |
+| `SURPLUS_FAKE_MIN_C` | Pretend tonight's minimum temperature (e.g. `9` forces a cold night). The app then labels the source "demo override", never "Open-Meteo" |
 | `SURPLUS_COLD_NIGHT_C` | Cold-night threshold, default 10 °C |
 | `SURPLUS_LOCAL_DB` | Where the local JSON store lives (default `local_db.json`) |
 
@@ -105,7 +107,7 @@ Tests:
 ```bash
 cd backend
 pip install -r requirements-dev.txt
-pytest -q          # 24 tests: rules, matching, dispatch, FSSAI, API flow, Step Functions entry points, DynamoDB (moto)
+pytest -q          # 32 tests: rules, matching, dispatch, FSSAI, API flow, Step Functions entry points, DynamoDB (moto)
 ```
 
 ## Deploy to AWS
@@ -118,7 +120,7 @@ python scripts/deploy.py --profile <your-profile> --alert-email <you@example.com
 # add --vision-model apac.amazon.nova-lite-v1:0 only if Bedrock works on the account
 ```
 
-The script builds the Lambda bundle, packages the template, deploys the `shaadi-surplus` stack, seeds DynamoDB and prints the app URL. `python scripts/deploy.py --destroy` removes it.
+The script builds the Lambda bundle, packages the template, deploys the `shaadi-surplus` stack, seeds DynamoDB and prints the app URL. `python scripts/deploy.py --reset-demo` clears test rescues before recording; `python scripts/deploy.py --destroy` removes everything.
 
 ---
 
@@ -140,7 +142,9 @@ scripts/deploy.py  build + package + deploy + seed
 | Feature | Status |
 | --- | --- |
 | Post surplus with photo, caterer confirms dishes | **Built** |
-| Bedrock photo estimate | **Built, switched off**: Bedrock is blocked on our AWS account ("Operation not allowed"); manual entry works |
+| Bedrock photo estimate | **Built, switched off**: Bedrock is blocked on our AWS account ("Operation not allowed"); manual entry works. The vessel photo is stored only when "Estimate from photo" is pressed, and photos can't be viewed in the app yet |
+| "Why this place" reworded by Bedrock (with number check) | **Built in the backend (`/api/explain`), not used by the web app yet** |
+| Login / roles for caterers, volunteers, NGOs | **Not built**: anyone with the link can post and mark pickups. Fine for a demo behind throttling and budgets, not for real use |
 | Safety triage with per-dish countdown, hard block | **Built**, tested |
 | Matching with split across recipients, capacity, veg rules, opening hours | **Built**, tested |
 | Volunteer dispatch, urgent drop first | **Built**, tested |

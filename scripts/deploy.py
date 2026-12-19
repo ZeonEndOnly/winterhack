@@ -2,6 +2,7 @@
 
   python scripts/deploy.py --alert-email you@example.com                       # manual dish entry, no AI
   python scripts/deploy.py --alert-email you@example.com --vision-model apac.amazon.nova-lite-v1:0
+  python scripts/deploy.py --reset-demo                                         # clear test rescues before recording
   python scripts/deploy.py --destroy                                            # delete everything
 
 Add --profile NAME if your AWS CLI uses a named profile. Region is ap-south-1 (Mumbai).
@@ -49,6 +50,7 @@ def main():
     ap.add_argument("--text-model", default="")
     ap.add_argument("--no-location", action="store_true", help="skip Amazon Location Service (distance estimate)")
     ap.add_argument("--usage-budget", default="10")
+    ap.add_argument("--reset-demo", action="store_true", help="delete all rescues on the live app (demo data only)")
     ap.add_argument("--destroy", action="store_true")
     a = ap.parse_args()
 
@@ -64,6 +66,16 @@ def main():
         aws(["cloudformation", "wait", "stack-delete-complete", "--stack-name", a.stack], a.profile, capture=False)
         aws(["s3", "rb", f"s3://{deploy_bucket}", "--force"], a.profile, capture=False)
         print("Deleted.")
+        return
+
+    if a.reset_demo:
+        out = json.loads(aws(["cloudformation", "describe-stacks", "--stack-name", a.stack], a.profile))
+        outs = {o["OutputKey"]: o["OutputValue"] for o in out["Stacks"][0]["Outputs"]}
+        with tempfile.NamedTemporaryFile("w+", suffix=".json", delete=False) as tf:
+            resp = tf.name
+        aws(["lambda", "invoke", "--function-name", outs["WorkflowFunctionName"], "--cli-binary-format",
+             "raw-in-base64-out", "--payload", json.dumps({"reset_demo": True}), resp], a.profile)
+        print("Reset:", Path(resp).read_text())
         return
 
     if not a.alert_email:

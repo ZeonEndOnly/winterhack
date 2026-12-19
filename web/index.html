@@ -72,7 +72,7 @@
 
         <fieldset class="card">
           <legend>3. Dishes left over</legend>
-          <p class="hint">Rice, curd, paneer, meat and gravies are safe for 2 hours after they leave the heat. Dry items like roti get 4 hours. This rule is fixed; the AI never changes it.</p>
+          <p class="hint">Rice, curd, paneer, milk sweets, meat, egg and gravies get 2 hours after they leave the heat. Dry items like roti get 4 hours. This rule is fixed; the AI never changes it.</p>
           <div id="dishes"></div>
           <button type="button" class="secondary" id="addDish">+ Add a dish</button>
         </fieldset>
@@ -106,7 +106,7 @@
       <h3>Shelters and partners</h3>
       <p class="hint" id="seedNote"></p>
       <div class="table-wrap"><table id="recipientsTable"><caption class="sr">Recipients and their capacity tonight</caption>
-        <thead><tr><th scope="col">Name</th><th scope="col">Type</th><th scope="col">Room tonight</th><th scope="col">Food</th><th scope="col">Open</th></tr></thead>
+        <thead><tr><th scope="col">Name</th><th scope="col">Type</th><th scope="col">Servings per night</th><th scope="col">Food</th><th scope="col">Open</th></tr></thead>
         <tbody></tbody></table></div>
       <h3>How it runs</h3>
       <p class="hint" id="featureLine"></p>
@@ -120,7 +120,7 @@
         <label>Servings left <input name="servings" type="number" min="1" max="1500" inputmode="numeric" required></label>
         <label>Cooked at <input name="cooked_at" type="time" required></label>
         <fieldset class="inline"><legend>Type</legend>
-          <label class="radio"><input type="radio" value="veg" checked> Veg</label>
+          <label class="radio"><input type="radio" value="veg"> Veg</label>
           <label class="radio"><input type="radio" value="nonveg"> Non-veg</label>
         </fieldset>
       </div>

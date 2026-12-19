@@ -16,6 +16,7 @@ from pathlib import Path
 
 from . import estimate, explain, forecast, fssai, impact, weather, workflow
 from .clock import iso, now, parse
+from .rules import SAFETY_MARGIN_MIN, can_deliver, looks_nonveg
 from .store import get_store, load_seed
 
 WEB = Path(os.environ.get("SURPLUS_WEB_DIR", Path(__file__).resolve().parents[2] / "web"))
@@ -40,7 +41,10 @@ def _resp(code: int, body, ctype: str = "application/json", b64: bool = False, h
 
 # ---------- photos ----------
 def _save_photo(b64: str, kind: str, media_type: str = "image/jpeg") -> str:
-    raw = base64.b64decode(b64)
+    try:
+        raw = base64.b64decode(b64, validate=True)
+    except (ValueError, TypeError):
+        raise BadRequest("The photo could not be read. Please try another photo.") from None
     if len(raw) > MAX_PHOTO_BYTES:
         raise BadRequest("Photo is too large. Please use a smaller photo (under 4 MB).")
     ext = {"image/png": "png", "image/webp": "webp"}.get(media_type, "jpg")
@@ -81,7 +85,12 @@ def _clean_dishes(dishes) -> list[dict]:
             raise BadRequest(f"The time for {name} is in the future.")
         if off and off < cooked:
             raise BadRequest(f"{name}: it can't leave the heat before it was cooked.")
-        out.append({"name": name, "veg": bool(d.get("veg", True)), "servings": servings,
+        veg = d.get("veg")
+        if not isinstance(veg, bool):
+            raise BadRequest(f"Say whether {name} is veg or non-veg.")
+        if veg and looks_nonveg(name):
+            veg = False                      # fail safe: never send meat, fish or egg to a veg-only place
+        out.append({"name": name, "veg": veg, "servings": servings,
                      "cooked_at": iso(cooked), "kept_hot": bool(d.get("kept_hot")),
                      "off_heat_at": iso(off) if off else None,
                      "estimated_by": d.get("estimated_by", "caterer"),
@@ -105,19 +114,23 @@ def create_rescue(body: dict) -> dict:
     rescue = {"id": "SS-" + uuid.uuid4().hex[:6].upper(), "created_at": iso(now()), "status": "posted",
               "donor": {"name": str((body.get("donor") or {}).get("name", "Caterer"))[:80]},
               "venue": _clean_venue(body.get("venue") or {}), "dishes": _clean_dishes(body.get("dishes")),
-              "photo_key": body.get("photo_key"), "pickups": [], "timeline": []}
+              "photo_key": str(body["photo_key"])[:120] if body.get("photo_key") else None, "pickups": [], "timeline": []}
     workflow._log(rescue, "posted", by=rescue["donor"]["name"])
     store.put_rescue(rescue)
     if STATE_MACHINE_ARN:
-        import boto3
-        r = boto3.client("stepfunctions").start_sync_execution(
-            stateMachineArn=STATE_MACHINE_ARN, name=rescue["id"] + "-" + uuid.uuid4().hex[:4],
-            input=json.dumps({"rescue_id": rescue["id"]}))
-        if r.get("status") != "SUCCEEDED":
-            rescue = store.get_rescue(rescue["id"])
-            workflow._log(rescue, "workflow_failed", error=r.get("error"))
-            store.put_rescue(rescue)
-        return store.get_rescue(rescue["id"])
+        try:
+            import boto3
+            r = boto3.client("stepfunctions").start_sync_execution(
+                stateMachineArn=STATE_MACHINE_ARN, name=rescue["id"] + "-" + uuid.uuid4().hex[:4],
+                input=json.dumps({"rescue_id": rescue["id"]}))
+            if r.get("status") == "SUCCEEDED":
+                return store.get_rescue(rescue["id"])
+            error = r.get("error") or r.get("status")
+        except Exception as e:  # noqa: BLE001  (throttled or unreachable: the caterer still gets an answer)
+            error = type(e).__name__
+        # Same steps, same code, run in this Lambda; the timeline says so.
+        rescue = store.get_rescue(rescue["id"])
+        workflow._log(rescue, "workflow_fallback", error=error)
     rescue = workflow.run_all(rescue)
     store.put_rescue(rescue)
     return rescue
@@ -137,15 +150,28 @@ def pickup(rescue: dict, drop_id: str, body: dict) -> dict:
     first_close = min(parse(i["closes_at"]) for i in d["items"])
     if now() >= first_close:
         d["status"] = "expired"
+        d["note"] = "Not picked up before the safety window closed. Do not collect this food."
         workflow._log(rescue, "pickup_refused", drop=drop_id, reason="window closed")
+        workflow.close_if_done(rescue)
+        get_store().put_rescue(rescue)          # keep the expiry even though the request fails
         raise BadRequest("The safety window has closed. Do not collect this food.")
+    if body.get("food_ok") and not can_deliver(iso(first_close), now() + timedelta(minutes=d["drive_min"])):
+        raise BadRequest(f"Not enough time left: the food would reach {d['recipient']} less than "
+                         f"{SAFETY_MARGIN_MIN} min before its safety window closes. Do not collect it.")
     temp = body.get("temp_c")
-    entry = {"drop_id": drop_id, "at": iso(now()), "volunteer": body.get("volunteer") or d.get("volunteer"),
-             "food_ok": bool(body.get("food_ok")), "temp_c": float(temp) if temp not in (None, "") else None}
+    try:
+        temp = float(temp) if temp not in (None, "") else None
+    except (TypeError, ValueError):
+        raise BadRequest("Food temperature must be a number in °C.") from None
+    if temp is not None and not -30 <= temp <= 120:
+        raise BadRequest("Food temperature must be between -30 and 120 °C.")
+    entry = {"drop_id": drop_id, "at": iso(now()), "volunteer": str(body.get("volunteer") or d.get("volunteer") or "")[:80],
+             "food_ok": bool(body.get("food_ok")), "temp_c": temp}
     rescue["pickups"].append(entry)
     if not entry["food_ok"]:
         d["status"] = "rejected_at_pickup"
         d["note"] = "Volunteer did not accept the food at pickup (looked, smelled or felt unsafe)."
+        workflow.close_if_done(rescue)
     else:
         d["status"] = "picked_up"
         d["picked_up_at"] = entry["at"]
@@ -157,6 +183,14 @@ def deliver(rescue: dict, drop_id: str, body: dict) -> dict:
     d = _find_drop(rescue, drop_id)
     if d["status"] != "picked_up":
         raise BadRequest("Mark it picked up first.")
+    first_close = min(parse(i["closes_at"]) for i in d["items"])
+    if now() > first_close:
+        d["status"] = "expired"
+        d["note"] = "Arrived after the safety window closed. It must not be served."
+        workflow._log(rescue, "delivery_refused", drop=drop_id, reason="window closed")
+        workflow.close_if_done(rescue)
+        get_store().put_rescue(rescue)
+        raise BadRequest("The safety window closed before delivery. Do not serve this food.")
     try:
         served = int(body.get("served", d["servings"]))
     except (TypeError, ValueError):
@@ -168,9 +202,7 @@ def deliver(rescue: dict, drop_id: str, body: dict) -> dict:
     d["status"] = "delivered"
     workflow._log(rescue, "delivered", drop=drop_id, served=served)
     get_store().put_donation(donation_record(rescue, d))
-    if all(x["status"] in {"delivered", "expired", "rejected_at_pickup"} for x in rescue["drops"]):
-        rescue["status"] = "closed"
-        rescue["receipt"] = fssai.receipt_line(rescue)
+    workflow.close_if_done(rescue)
     return rescue
 
 
@@ -271,6 +303,11 @@ def handler(event, context=None):
         if hasattr(s, "seed"):
             s.seed()
         return {"seeded": True, "recipients": len(s.recipients()), "volunteers": len(s.volunteers())}
+    # Deploy script --reset-demo: {"reset_demo": true} clears rescues so recording starts with every volunteer free
+    if isinstance(event, dict) and event.get("reset_demo"):
+        s = get_store()
+        s.reset()
+        return {"reset": True, "rescues": len(s.list_rescues())}
     # EventBridge Scheduler: {"recheck": "<id>"}
     if isinstance(event, dict) and "recheck" in event:
         store = get_store()
@@ -293,3 +330,7 @@ def handler(event, context=None):
         return _resp(400, {"error": str(e)})
     except json.JSONDecodeError:
         return _resp(400, {"error": "Body is not valid JSON."})
+    except Exception as e:  # noqa: BLE001  (log for CloudWatch, plain message for the user)
+        import traceback
+        traceback.print_exc()
+        return _resp(500, {"error": f"Something went wrong on our side ({type(e).__name__}). Please try again."})

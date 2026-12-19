@@ -3,7 +3,9 @@
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const API = (window.SURPLUS_API || "") + "/api";
-const state = { boot: null, rescues: [], photoB64: null, photoType: "image/jpeg", photoKey: null, dishSeq: 0 };
+const state = { boot: null, rescues: [], photoB64: null, photoType: "image/jpeg", photoKey: null, dishSeq: 0, offset: 0 };
+/* The server's clock is the one that decides (it may be set to a demo time), so the page follows it. */
+const nowMs = () => Date.now() + state.offset;
 
 function esc(s) { return String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
 async function api(path, opts = {}) {
@@ -14,7 +16,7 @@ async function api(path, opts = {}) {
   return body;
 }
 const fmtTime = iso => new Date(iso).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" });
-function minsLeft(iso) { return Math.round((new Date(iso) - Date.now()) / 60000); }
+function minsLeft(iso) { return Math.floor((new Date(iso) - nowMs()) / 60000); }
 function leftText(iso) {
   const m = minsLeft(iso);
   if (m <= 0) return `closed at ${fmtTime(iso)}`;
@@ -40,6 +42,7 @@ window.addEventListener("hashchange", () => { showTab(); $("#main").focus(); });
 async function boot() {
   try {
     state.boot = await api("/bootstrap");
+    state.offset = new Date(state.boot.now) - Date.now();
   } catch (e) {
     $("#banner").textContent = "Can't reach the server right now. " + e.message;
     return;
@@ -58,7 +61,10 @@ async function boot() {
 }
 
 /* ---------------- dish rows ---------------- */
-function nowHHMM() { const d = new Date(); return d.toTimeString().slice(0, 5); }
+/* All times are India time, whatever the phone's own time zone is. */
+const istParts = ms => Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit",
+  day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(ms)).map(p => [p.type, p.value]));
+function nowHHMM() { const p = istParts(nowMs()); return `${p.hour}:${p.minute}`; }
 function addDish(pre = {}) {
   const n = ++state.dishSeq, node = $("#dishTpl").content.firstElementChild.cloneNode(true);
   node.setAttribute("aria-label", `Dish ${n}`);
@@ -68,6 +74,7 @@ function addDish(pre = {}) {
   node.querySelector("[name=servings]").value = pre.servings || "";
   node.querySelector("[name=cooked_at]").value = pre.cooked_at || "";
   if (pre.veg === false) node.querySelector("input[value=nonveg]").checked = true;
+  if (pre.veg === true) node.querySelector("input[value=veg]").checked = true;
   if (pre.ai) { const p = node.querySelector(".ai"); p.hidden = false; p.textContent = pre.ai; }
   const hot = node.querySelector("[name=kept_hot]");
   hot.addEventListener("change", () => { const o = node.querySelector(".offheat"); o.hidden = !hot.checked; if (hot.checked && !o.querySelector("input").value) o.querySelector("input").value = nowHHMM(); });
@@ -80,10 +87,10 @@ $("#addDish").addEventListener("click", () => addDish().querySelector("[name=nam
 /* times typed as HH:MM; a time later than now means yesterday (a 1 AM post about food cooked at 8 PM) */
 function timeToIso(hhmm) {
   if (!hhmm) return null;
-  const [h, m] = hhmm.split(":").map(Number), d = new Date();
-  d.setHours(h, m, 0, 0);
-  if (d - Date.now() > 10 * 60000) d.setDate(d.getDate() - 1);
-  return d.toISOString();
+  const p = istParts(nowMs());
+  let t = Date.parse(`${p.year}-${p.month}-${p.day}T${hhmm}:00+05:30`);
+  if (t - nowMs() > 10 * 60000) t -= 24 * 3600000;
+  return new Date(t).toISOString();
 }
 
 /* ---------------- location ---------------- */
@@ -138,8 +145,10 @@ $("#postForm").addEventListener("submit", async e => {
     if (!name) errs.push([g("name").id, `Dish ${i + 1}: add a name.`]);
     if (!(servings >= 1 && servings <= 1500)) errs.push([g("servings").id, `Dish ${i + 1}: servings must be 1 to 1500.`]);
     if (!cooked) errs.push([g("cooked_at").id, `Dish ${i + 1}: when was it cooked?`]);
+    const typed = d.querySelector("input[type=radio]:checked");
+    if (!typed) errs.push([d.querySelector("input[value=veg]").id, `Dish ${i + 1}: choose veg or non-veg.`]);
     const hot = g("kept_hot").checked;
-    return { name, servings, veg: !d.querySelector("input[value=nonveg]").checked, cooked_at: timeToIso(cooked),
+    return { name, servings, veg: typed ? typed.value === "veg" : null, cooked_at: timeToIso(cooked),
       kept_hot: hot, off_heat_at: hot ? timeToIso(g("off_heat_at").value) : null,
       estimated_by: d.querySelector(".ai").hidden ? "caterer" : "ai_confirmed_by_caterer" };
   });
@@ -162,15 +171,20 @@ $("#postForm").addEventListener("submit", async e => {
 });
 
 function renderPostResult(r) {
-  const placed = (r.drops || []).reduce((a, d) => a + d.servings, 0);
-  const verdict = r.status === "blocked" ? ["bad", "Can't be routed safely"] : placed ? ["ok", `${placed} servings are being rescued`] : ["warn", "No shelter could take it in time"];
+  const drops = r.drops || [], sum = ds => ds.reduce((a, d) => a + d.servings, 0);
+  const moving = sum(drops.filter(d => d.status === "dispatched")), waiting = sum(drops.filter(d => d.status === "needs_volunteer"));
+  const verdict = r.status === "blocked" ? ["bad", "Can't be routed safely"]
+    : moving && !waiting ? ["ok", `${moving} servings have a volunteer on the way`]
+    : moving ? ["warn", `${moving} servings have a volunteer; ${waiting} still need one`]
+    : waiting ? ["warn", `${waiting} servings matched to shelters, but no volunteer is free yet`]
+    : ["warn", "No shelter could take it in time"];
   const el = $("#postResult");
   el.innerHTML = `<section class="card" aria-labelledby="res-h">
     <p class="pill ${verdict[0]}">${r.id}</p>
     <h3 id="res-h" class="verdict">${esc(verdict[1])}</h3>
     ${r.summary ? `<p>${esc(r.summary)}</p>` : ""}
-    <h4>Safety window per dish</h4><ul>${r.dishes.map(d => `<li><strong>${esc(d.name)}</strong> (${d.risk} risk): <span class="pill ${pillForMinutes(d.window.closes_at)}">${pillWord(d.window.closes_at)}</span> ${esc(leftText(d.window.closes_at))}</li>`).join("")}</ul>
-    ${(r.drops || []).map(dropHtml).join("")}
+    <h4>Safety window per dish</h4><ul>${r.dishes.map(d => `<li><strong>${esc(d.name)}</strong> (${d.veg ? "veg" : "non-veg"}, ${d.risk} risk): <span class="pill ${pillForMinutes(d.window.closes_at)}">${pillWord(d.window.closes_at)}</span> ${esc(leftText(d.window.closes_at))}</li>`).join("")}</ul>
+    ${(r.drops || []).map(d => dropHtml(d)).join("")}
     ${(r.unplaced || []).length ? `<h4>Not routed</h4><ul>${r.unplaced.map(u => `<li>${esc(u.dish)}, ${u.servings} servings: ${esc(u.reason)}</li>`).join("")}</ul>
       <p class="hint">Food that is not safe for people should go to compost or a biogas plant, not the bin.</p>` : ""}
     ${r.cold_night && r.cold_night.min_c != null ? `<p class="hint">Tonight's low: ${r.cold_night.min_c}°C (${esc(r.cold_night.source)}).</p>` : ""}
@@ -205,7 +219,7 @@ function dropHtml(d, rescue) {
 }
 async function loadRescues() {
   try { state.rescues = await api("/rescues"); } catch (e) { $("#rescueList").innerHTML = `<p class="errors">${esc(e.message)}</p>`; return; }
-  $("#rescuesUpdated").textContent = "Updated " + new Date().toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" });
+  $("#rescuesUpdated").textContent = "Updated " + fmtTime(new Date(nowMs()).toISOString());
   if (!state.rescues.length) { $("#rescueList").innerHTML = `<div class="card"><p>No rescues yet tonight. When a caterer posts food, it shows up here.</p></div>`; return; }
   $("#rescueList").innerHTML = state.rescues.map(r => `<section class="card" aria-labelledby="h-${r.id}">
       <h3 id="h-${r.id}">${esc(r.venue.name)} <span class="pill info">${r.id}</span></h3>
@@ -250,8 +264,10 @@ function pickupDialog(b) {
     }, b);
   const d = $$("dialog").pop();
   d.querySelector("[data-reject]").addEventListener("click", async () => {
-    await api(`/rescues/${b.dataset.rid}/drops/${b.dataset.did}/pickup`, { method: "POST", body: JSON.stringify({ food_ok: false }) });
-    d.close(); d.remove(); loadRescues();
+    try {
+      await api(`/rescues/${b.dataset.rid}/drops/${b.dataset.did}/pickup`, { method: "POST", body: JSON.stringify({ food_ok: false }) });
+      d.close(); d.remove(); b.focus(); loadRescues();
+    } catch (err) { d.querySelector(".errors").textContent = err.message; }
   });
 }
 function deliverDialog(b) {
@@ -292,7 +308,7 @@ async function loadTonight() {
     <p class="hint">${i.kg_diverted} kg (${esc(i.kg_note)}) · ${i.recipients_reached} places · ${i.posts_rescued} of ${i.posts} posts. Counted only after delivery.</p>`;
   const f = b.forecast;
   $("#forecastCard").innerHTML = `<h3>Wedding forecast</h3><p><strong>${esc(f.headline)}</strong></p>
-    ${f.dates.length ? `<p>${f.dates.map(d => new Date(d).toLocaleDateString("en-IN", { day: "numeric", month: "short" })).join(", ")}</p>` : ""}
+    ${f.dates.length ? `<p>${f.dates.map(d => new Date(d + "T00:00:00+05:30").toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "Asia/Kolkata" })).join(", ")}</p>` : ""}
     <p class="hint">${esc(f.surge_note)} Dates: ${esc(f.note)}</p>`;
   $("#seedNote").textContent = b.seed_note;
   const label = { night_shelter: "Night shelter", street_cluster: "Street cluster", old_age_home: "Old-age home", orphanage: "Children's home", ngo_kitchen: "Community kitchen" };
