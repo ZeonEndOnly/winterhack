@@ -22,8 +22,19 @@ SERVICES = [
     ("Amazon EventBridge", "Writes the brief at 17:30 IST, before the 18:00 peak"),
     ("Amazon EC2", "Hosts this dashboard, no login (CloudFront HTTPS optional)"),
     ("AWS CloudFormation (SAM)", "Creates all of the above with one command"),
+    ("AWS Budgets", "Cuts off Bedrock/Polly and stops the server if spending passes the limit"),
 ]
-st.table({"Service": [s for s, _ in SERVICES], "Its one job": [j for _, j in SERVICES]})
+# Say honestly which parts are running: Bedrock only counts as live when the API reports a model.
+_dec = api_client.call("GET", "/decision")[0] if api_client.base_url() else None
+_ai_on = bool((_dec or {}).get("model_configured"))
+def _status(service: str) -> str:
+    if not api_client.base_url():
+        return "Not deployed (local mode)"
+    if service.startswith(("Amazon Bedrock", "Bedrock Guardrails")):
+        return "Live" if _ai_on else "Built, off until AWS enables Bedrock (brief uses the fixed template)"
+    return "Live"
+st.table({"Service": [s for s, _ in SERVICES], "Its one job": [j for _, j in SERVICES],
+          "Status": [_status(s) for s, _ in SERVICES]})
 
 st.graphviz_chart("""
 digraph G { rankdir=LR; node [shape=box, style="rounded,filled", fillcolor="#f1f5f9", fontname="Helvetica"];
