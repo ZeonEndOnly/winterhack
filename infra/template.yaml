@@ -218,6 +218,7 @@ Resources:
             Resource: arn:aws:states:::lambda:invoke
             Parameters: { FunctionName: "${Fn}", Payload: { step: triage, "rescue_id.$": "$.rescue_id" } }
             OutputPath: $.Payload
+            Retry: [{ ErrorEquals: [Lambda.ServiceException, Lambda.AWSLambdaException, Lambda.SdkClientException, Lambda.TooManyRequestsException], IntervalSeconds: 1, MaxAttempts: 2, BackoffRate: 2 }]
             Next: Routable?
           Routable?:
             Type: Choice
@@ -229,24 +230,28 @@ Resources:
             Resource: arn:aws:states:::lambda:invoke
             Parameters: { FunctionName: "${Fn}", Payload: { step: match, "rescue_id.$": "$.rescue_id" } }
             OutputPath: $.Payload
+            Retry: [{ ErrorEquals: [Lambda.ServiceException, Lambda.AWSLambdaException, Lambda.SdkClientException, Lambda.TooManyRequestsException], IntervalSeconds: 1, MaxAttempts: 2, BackoffRate: 2 }]
             Next: Dispatch
           Dispatch:
             Type: Task
             Resource: arn:aws:states:::lambda:invoke
             Parameters: { FunctionName: "${Fn}", Payload: { step: dispatch, "rescue_id.$": "$.rescue_id" } }
             OutputPath: $.Payload
+            Retry: [{ ErrorEquals: [Lambda.ServiceException, Lambda.AWSLambdaException, Lambda.SdkClientException, Lambda.TooManyRequestsException], IntervalSeconds: 1, MaxAttempts: 2, BackoffRate: 2 }]
             Next: Notify
           Notify:
             Type: Task
             Resource: arn:aws:states:::lambda:invoke
             Parameters: { FunctionName: "${Fn}", Payload: { step: notify, "rescue_id.$": "$.rescue_id" } }
             OutputPath: $.Payload
+            Retry: [{ ErrorEquals: [Lambda.ServiceException, Lambda.AWSLambdaException, Lambda.SdkClientException, Lambda.TooManyRequestsException], IntervalSeconds: 1, MaxAttempts: 2, BackoffRate: 2 }]
             Next: ScheduleRecheck
           ScheduleRecheck:
             Type: Task
             Resource: arn:aws:states:::lambda:invoke
             Parameters: { FunctionName: "${Fn}", Payload: { step: schedule_recheck, "rescue_id.$": "$.rescue_id" } }
             OutputPath: $.Payload
+            Retry: [{ ErrorEquals: [Lambda.ServiceException, Lambda.AWSLambdaException, Lambda.SdkClientException, Lambda.TooManyRequestsException], IntervalSeconds: 1, MaxAttempts: 2, BackoffRate: 2 }]
             End: true
 
   WorkflowLogs:

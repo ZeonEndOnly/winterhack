@@ -44,6 +44,8 @@ Built for **WeMakeDevs x AWS Winter Hacks 2026** (theme: winter and the festive 
 
 ## Architecture on AWS (region ap-south-1, Mumbai)
 
+Full design of the Step Functions workflow and the DynamoDB schema: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
 ```mermaid
 flowchart LR
   C[Caterer / volunteer<br/>phone browser] -->|HTTPS| G[API Gateway<br/>HTTP API, throttled]

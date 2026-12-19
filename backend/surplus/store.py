@@ -79,9 +79,20 @@ class LocalStore:
             d["volunteers"][v["id"]] = v
             self._write(d)
 
+    def put_donation(self, rec: dict):
+        with self.lock:
+            d = self._read()
+            d.setdefault("donations", {})[rec["id"]] = rec
+            self._write(d)
+
+    def donations(self) -> list[dict]:
+        return sorted(self._read().get("donations", {}).values(), key=lambda r: r["delivered_at"])
+
 
 class DynamoStore:
-    """Single table: pk = RESCUE | RECIPIENT | VOLUNTEER, sk = id. Fine for hackathon scale (scan per type)."""
+    """Single table, pk = item type, sk = id (see docs/ARCHITECTURE.md):
+    RESCUE/<rescue id>, RECIPIENT/<R01>, VOLUNTEER/<V01>, DONATION/<rescue id>#<drop id>.
+    One query per type; fine at hackathon scale."""
 
     def __init__(self, table: str):
         import boto3
@@ -119,6 +130,12 @@ class DynamoStore:
 
     def put_volunteer(self, v: dict):
         self._put("VOLUNTEER", v)
+
+    def put_donation(self, rec: dict):
+        self._put("DONATION", rec)
+
+    def donations(self) -> list[dict]:
+        return sorted(self._all("DONATION"), key=lambda r: r["delivered_at"])
 
     def seed(self):
         s = load_seed()

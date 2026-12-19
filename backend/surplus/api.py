@@ -167,10 +167,19 @@ def deliver(rescue: dict, drop_id: str, body: dict) -> dict:
     d["delivered"] = {"at": iso(now()), "served": served, "photo_key": photo}
     d["status"] = "delivered"
     workflow._log(rescue, "delivered", drop=drop_id, served=served)
+    get_store().put_donation(donation_record(rescue, d))
     if all(x["status"] in {"delivered", "expired", "rejected_at_pickup"} for x in rescue["drops"]):
         rescue["status"] = "closed"
         rescue["receipt"] = fssai.receipt_line(rescue)
     return rescue
+
+
+def donation_record(rescue: dict, drop: dict) -> dict:
+    """The FSSAI Schedule 2 log entry for one delivered drop, kept as its own item."""
+    one = dict(rescue, drops=[drop])
+    return {"id": f"{rescue['id']}#{drop['drop_id']}", "rescue_id": rescue["id"], "drop_id": drop["drop_id"],
+            "recipient_id": drop.get("recipient_id"), "served": drop["delivered"]["served"],
+            "delivered_at": drop["delivered"]["at"], "rows": fssai.record(one)}
 
 
 def _light(r: dict) -> dict:

@@ -40,6 +40,10 @@ def test_full_rescue_flow(call):
     assert imp["meals_served"] == d["servings"]
     c, pdf = call("GET", f"/api/rescues/{r['id']}/fssai.pdf")
     assert c == 200 and pdf.startswith("JVBER")          # base64 of %PDF
+    from surplus.store import get_store
+    [don] = get_store().donations()                      # FSSAI log entry kept as its own item
+    assert don["id"] == f"{r['id']}#{d['drop_id']}" and don["served"] == d["servings"]
+    assert don["rows"] and all(row["Food distribution organisation"] == d["recipient"] for row in don["rows"])
 
 
 def test_rejected_at_pickup_is_never_delivered(call):
@@ -117,3 +121,5 @@ def test_dynamo_store_roundtrip(monkeypatch):
         assert len(s.recipients()) == 10 and len(s.volunteers()) == 5
         s.put_rescue({"id": "SS-1", "created_at": "2026-12-19T23:00:00+05:30", "x": 1.5})
         assert s.get_rescue("SS-1")["x"] == 1.5 and len(s.list_rescues()) == 1
+        s.put_donation({"id": "SS-1#D1", "delivered_at": "2026-12-20T00:30:00+05:30", "rows": []})
+        assert [x["id"] for x in s.donations()] == ["SS-1#D1"]
