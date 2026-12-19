@@ -76,6 +76,8 @@ def main() -> None:
     ap.add_argument("--stack", default="grid-dna")
     ap.add_argument("--region", default="ap-south-1")
     ap.add_argument("--model-id", default="")
+    ap.add_argument("--alert-email", help="email for budget alerts (required for a full deploy)")
+    ap.add_argument("--usage-budget", default="15", help="USD of monthly usage before credits at which paid parts switch off")
     ap.add_argument("--data-only", action="store_true")
     ap.add_argument("--destroy", action="store_true")
     a = ap.parse_args()
@@ -95,6 +97,8 @@ def main() -> None:
         print("Artifacts uploaded. The API sees them within a minute; the dashboard within 2 minutes.")
         return
 
+    if not a.alert_email:
+        raise SystemExit("--alert-email is required: the stack creates cost budgets that email you and switch paid parts off.")
     account = aws("sts", "get-caller-identity", "--query", "Account", "--output", "text", region=R)
     deploy_bucket = f"grid-dna-deploy-{account}-{R}"
     if subprocess.run(["aws", "s3api", "head-bucket", "--bucket", deploy_bucket, "--region", R],
@@ -109,7 +113,8 @@ def main() -> None:
         "--s3-bucket", deploy_bucket, "--output-template-file", str(packaged), region=R)
     aws("cloudformation", "deploy", "--template-file", str(packaged), "--stack-name", a.stack,
         "--capabilities", "CAPABILITY_IAM", "CAPABILITY_AUTO_EXPAND",
-        "--parameter-overrides", f"BedrockModelId={a.model_id}", "--no-fail-on-empty-changeset",
+        "--parameter-overrides", f"BedrockModelId={a.model_id}", f"AlertEmail={a.alert_email}",
+        f"UsageBudgetUSD={a.usage_budget}", "--no-fail-on-empty-changeset",
         capture=False, region=R)
     o = outputs(a.stack, R)
     upload_data(o["ArtifactsBucketName"], R)

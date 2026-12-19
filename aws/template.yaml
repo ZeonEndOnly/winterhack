@@ -12,7 +12,14 @@ Parameters:
     Description: Bedrock model or inference-profile ID for the brief (empty = template wording only)
   DashboardInstanceType:
     Type: String
-    Default: t3.small
+    Default: t3.micro
+  AlertEmail:
+    Type: String
+    Description: Email that receives budget alerts (AWS sends a confirmation link first)
+  UsageBudgetUSD:
+    Type: Number
+    Default: 15
+    Description: Monthly AWS usage (before credits) at which paid AI calls are cut off and the dashboard server is stopped
   BriefScheduleIST:
     Type: String
     Default: "cron(0 12 * * ? *)"
@@ -120,6 +127,7 @@ Resources:
       CodeUri: ../build/lambda
       Handler: app.handler
       Description: GRID DNA decision, simulator and Bedrock brief API
+      ReservedConcurrentExecutions: 2      # hard cap on parallel runs, whatever the traffic
       Environment:
         Variables:
           ARTIFACTS_BUCKET: !Ref ArtifactsBucket
@@ -198,6 +206,9 @@ Resources:
           #!/bin/bash
           set -x
           dnf install -y python3.11 python3.11-pip unzip
+          # t3.micro has 1 GB RAM: add 1 GB swap so pandas + Streamlit fit
+          fallocate -l 1G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
+          echo '/swapfile swap swap defaults 0 0' >> /etc/fstab
           mkdir -p /opt/grid-dna
           cat > /opt/grid-dna/refresh.sh <<'EOS'
           #!/bin/bash
@@ -263,6 +274,138 @@ Resources:
               HTTPPort: 80
               OriginReadTimeout: 60
               OriginKeepaliveTimeout: 60
+
+  # ---------- Cost guard: budgets that alert and then switch paid parts off ----------
+  # Billing data lags by several hours, so the real-time limits are the API throttles and the Lambda
+  # concurrency cap above. These budgets are the backstop.
+  UsageBudget:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetName: !Sub "${AWS::StackName}-usage-before-credits"
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit: { Amount: !Ref UsageBudgetUSD, Unit: USD }
+        CostTypes: { IncludeCredit: false, IncludeRefund: false }
+      NotificationsWithSubscribers:
+        - Notification: { NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 20, ThresholdType: PERCENTAGE }
+          Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AlertEmail }]
+        - Notification: { NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 60, ThresholdType: PERCENTAGE }
+          Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AlertEmail }]
+        - Notification: { NotificationType: FORECASTED, ComparisonOperator: GREATER_THAN, Threshold: 100, ThresholdType: PERCENTAGE }
+          Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AlertEmail }]
+
+  RealMoneyBudget:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetName: !Sub "${AWS::StackName}-real-money-after-credits"
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit: { Amount: 1, Unit: USD }
+        CostTypes: { IncludeCredit: true }
+      NotificationsWithSubscribers:
+        - Notification: { NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 1, ThresholdType: PERCENTAGE }
+          Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AlertEmail }]
+
+  DenyPaidAIPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      Description: Attached by the budget action to switch off Bedrock and Polly calls
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Deny
+            Action: [bedrock:*, polly:*]
+            Resource: "*"
+
+  BudgetActionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - { Effect: Allow, Principal: { Service: budgets.amazonaws.com }, Action: sts:AssumeRole }
+      Policies:
+        - PolicyName: budget-actions
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [iam:AttachRolePolicy, iam:DetachRolePolicy]
+                Resource: !GetAtt ApiFunctionRole.Arn
+              - Effect: Allow
+                Action: [ssm:StartAutomationExecution, ssm:GetAutomationExecution]
+                Resource: "*"
+              - Effect: Allow
+                Action: [ec2:StopInstances, ec2:DescribeInstances, ec2:DescribeInstanceStatus]
+                Resource: "*"
+              - Effect: Allow
+                Action: iam:PassRole
+                Resource: "*"
+                Condition: { StringEquals: { "iam:PassedToService": ssm.amazonaws.com } }
+
+  CutOffAIOnRealMoney:
+    Type: AWS::Budgets::BudgetsAction
+    Properties:
+      BudgetName: !Ref RealMoneyBudget
+      NotificationType: ACTUAL
+      ActionType: APPLY_IAM_POLICY
+      ActionThreshold: { Type: ABSOLUTE_VALUE, Value: 0.01 }
+      ExecutionRoleArn: !GetAtt BudgetActionRole.Arn
+      ApprovalModel: AUTOMATIC
+      Definition:
+        IamActionDefinition:
+          PolicyArn: !Ref DenyPaidAIPolicy
+          Roles: [!Ref ApiFunctionRole]
+      Subscribers: [{ Type: EMAIL, Address: !Ref AlertEmail }]
+
+  StopServerOnRealMoney:
+    Type: AWS::Budgets::BudgetsAction
+    Properties:
+      BudgetName: !Ref RealMoneyBudget
+      NotificationType: ACTUAL
+      ActionType: RUN_SSM_DOCUMENTS
+      ActionThreshold: { Type: ABSOLUTE_VALUE, Value: 0.01 }
+      ExecutionRoleArn: !GetAtt BudgetActionRole.Arn
+      ApprovalModel: AUTOMATIC
+      Definition:
+        SsmActionDefinition:
+          Subtype: STOP_EC2_INSTANCES
+          Region: !Ref AWS::Region
+          InstanceIds: [!Ref DashboardInstance]
+      Subscribers: [{ Type: EMAIL, Address: !Ref AlertEmail }]
+
+  CutOffAIOnUsage:
+    Type: AWS::Budgets::BudgetsAction
+    Properties:
+      BudgetName: !Ref UsageBudget
+      NotificationType: ACTUAL
+      ActionType: APPLY_IAM_POLICY
+      ActionThreshold: { Type: PERCENTAGE, Value: 100 }
+      ExecutionRoleArn: !GetAtt BudgetActionRole.Arn
+      ApprovalModel: AUTOMATIC
+      Definition:
+        IamActionDefinition:
+          PolicyArn: !Ref DenyPaidAIPolicy
+          Roles: [!Ref ApiFunctionRole]
+      Subscribers: [{ Type: EMAIL, Address: !Ref AlertEmail }]
+
+  StopServerOnUsage:
+    Type: AWS::Budgets::BudgetsAction
+    Properties:
+      BudgetName: !Ref UsageBudget
+      NotificationType: ACTUAL
+      ActionType: RUN_SSM_DOCUMENTS
+      ActionThreshold: { Type: PERCENTAGE, Value: 100 }
+      ExecutionRoleArn: !GetAtt BudgetActionRole.Arn
+      ApprovalModel: AUTOMATIC
+      Definition:
+        SsmActionDefinition:
+          Subtype: STOP_EC2_INSTANCES
+          Region: !Ref AWS::Region
+          InstanceIds: [!Ref DashboardInstance]
+      Subscribers: [{ Type: EMAIL, Address: !Ref AlertEmail }]
 
 Outputs:
   DashboardUrl:
