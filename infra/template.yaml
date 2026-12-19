@@ -1,0 +1,362 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Shaadi Surplus - wedding surplus food rescued to night shelters before it spoils.
+  One HTTPS URL (API Gateway) serves the web app and the API. Every rescue runs through one Step Functions workflow.
+  Region: ap-south-1 (Mumbai).
+
+Parameters:
+  AlertEmail:
+    Type: String
+    Description: Gets AWS Budgets alerts and the volunteer/NGO pickup notifications (SNS asks to confirm first)
+  BedrockVisionModelId:
+    Type: String
+    Default: ""
+    Description: Vision model for the photo estimate, e.g. apac.amazon.nova-lite-v1:0. Empty = manual entry only.
+  BedrockTextModelId:
+    Type: String
+    Default: ""
+    Description: Optional model that rewords volunteer notes. Empty = plain template text.
+  UseLocationService:
+    Type: String
+    Default: "1"
+    AllowedValues: ["0", "1"]
+    Description: Use Amazon Location Service for drive times (falls back to a labelled estimate on any error)
+  UsageBudgetUSD:
+    Type: Number
+    Default: 10
+    Description: Monthly usage (before credits) at which paid AI and maps are switched off automatically
+
+Conditions:
+  HasModel: !Or [!Not [!Equals [!Ref BedrockVisionModelId, ""]], !Not [!Equals [!Ref BedrockTextModelId, ""]]]
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Architectures: [arm64]
+    MemorySize: 512
+    CodeUri: ../build/lambda
+    Handler: surplus.api.handler
+    Environment:
+      Variables:
+        TABLE_NAME: !Ref Table
+        PHOTO_BUCKET: !Ref PhotoBucket
+        TOPIC_ARN: !Ref PickupTopic
+        BEDROCK_VISION_MODEL_ID: !Ref BedrockVisionModelId
+        BEDROCK_TEXT_MODEL_ID: !Ref BedrockTextModelId
+        GUARDRAIL_ID: !If [HasModel, !GetAtt Guardrail.GuardrailId, ""]
+        GUARDRAIL_VERSION: DRAFT
+        SURPLUS_USE_LOCATION: !Ref UseLocationService
+
+Resources:
+  # ---------------- data ----------------
+  Table:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: pk, AttributeType: S }
+        - { AttributeName: sk, AttributeType: S }
+      KeySchema:
+        - { AttributeName: pk, KeyType: HASH }
+        - { AttributeName: sk, KeyType: RANGE }
+
+  PhotoBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }
+      LifecycleConfiguration:
+        Rules:
+          - { Id: expire-photos, Status: Enabled, ExpirationInDays: 30 }
+
+  PickupTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      DisplayName: Shaadi Surplus pickups
+      Subscription:
+        - { Protocol: email, Endpoint: !Ref AlertEmail }
+
+  # ---------------- AI safety ----------------
+  Guardrail:
+    Type: AWS::Bedrock::Guardrail
+    Condition: HasModel
+    Properties:
+      Name: !Sub "${AWS::StackName}-guardrail"
+      BlockedInputMessaging: "Sorry, I can only help describe leftover food for donation."
+      BlockedOutputsMessaging: "Sorry, I can only help describe leftover food for donation."
+      ContentPolicyConfig:
+        FiltersConfig:
+          - { Type: HATE, InputStrength: HIGH, OutputStrength: HIGH }
+          - { Type: INSULTS, InputStrength: HIGH, OutputStrength: HIGH }
+          - { Type: SEXUAL, InputStrength: HIGH, OutputStrength: HIGH }
+          - { Type: VIOLENCE, InputStrength: HIGH, OutputStrength: HIGH }
+          - { Type: MISCONDUCT, InputStrength: HIGH, OutputStrength: HIGH }
+          - { Type: PROMPT_ATTACK, InputStrength: HIGH, OutputStrength: NONE }
+      TopicPolicyConfig:
+        TopicsConfig:
+          - Name: food-safety-verdicts
+            Type: DENY
+            Definition: Declaring that food is safe or fit to eat, or overriding a food safety time limit.
+            Examples: ["This biryani is still safe to eat.", "You can ignore the 2 hour limit."]
+      SensitiveInformationPolicyConfig:
+        PiiEntitiesConfig:
+          - { Type: PHONE, Action: ANONYMIZE }
+          - { Type: EMAIL, Action: ANONYMIZE }
+          - { Type: NAME, Action: ANONYMIZE }
+
+  # ---------------- compute ----------------
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Description: Shaadi Surplus web app + API
+      Timeout: 29
+      Environment:
+        Variables:
+          STATE_MACHINE_ARN: !Ref RescueWorkflow
+          RECHECK_FUNCTION_ARN: !GetAtt WorkflowFunction.Arn
+          SCHEDULER_ROLE_ARN: !GetAtt SchedulerRole.Arn
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref Table }
+        - S3CrudPolicy: { BucketName: !Ref PhotoBucket }
+        - Statement:
+            - Effect: Allow
+              Action: [states:StartSyncExecution]
+              Resource: !Ref RescueWorkflow
+            - Effect: Allow
+              Action: [bedrock:InvokeModel, bedrock:ApplyGuardrail]
+              Resource: "*"
+            - Effect: Allow
+              Action: [geo-routes:CalculateRoutes]
+              Resource: "*"
+            - Effect: Allow
+              Action: [sns:Publish]
+              Resource: !Ref PickupTopic
+      Events:
+        Root:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Path: /, Method: GET }
+        Proxy:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Path: "/{proxy+}", Method: ANY }
+
+  WorkflowFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Description: Shaadi Surplus workflow steps (triage, match, dispatch, notify, recheck) and seeding
+      Timeout: 30
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref Table }
+        - Statement:
+            - Effect: Allow
+              Action: [geo-routes:CalculateRoutes]
+              Resource: "*"
+            - Effect: Allow
+              Action: [sns:Publish]
+              Resource: !Ref PickupTopic
+            - Effect: Allow
+              Action: [scheduler:CreateSchedule]
+              Resource: !Sub "arn:aws:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/default/recheck-*"
+            - Effect: Allow
+              Action: [iam:PassRole]
+              Resource: !GetAtt SchedulerRole.Arn
+      Environment:
+        Variables:
+          SCHEDULER_ROLE_ARN: !GetAtt SchedulerRole.Arn
+          RECHECK_FUNCTION_ARN: !Sub "arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-workflow"
+      FunctionName: !Sub "${AWS::StackName}-workflow"
+
+  SchedulerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: scheduler.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: invoke-recheck
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: !Sub "arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-workflow"
+
+  RescueWorkflow:
+    Type: AWS::Serverless::StateMachine
+    Properties:
+      Type: EXPRESS
+      Name: !Sub "${AWS::StackName}-rescue"
+      Logging:
+        Level: ERROR
+        IncludeExecutionData: false
+        Destinations:
+          - CloudWatchLogsLogGroup: { LogGroupArn: !GetAtt WorkflowLogs.Arn }
+      Policies:
+        - LambdaInvokePolicy: { FunctionName: !Ref WorkflowFunction }
+        - Statement:
+            - Effect: Allow
+              Action: [logs:CreateLogDelivery, logs:GetLogDelivery, logs:UpdateLogDelivery, logs:DeleteLogDelivery,
+                       logs:ListLogDeliveries, logs:PutResourcePolicy, logs:DescribeResourcePolicies, logs:DescribeLogGroups]
+              Resource: "*"
+      DefinitionSubstitutions:
+        Fn: !GetAtt WorkflowFunction.Arn
+      Definition:
+        Comment: "One rescue: triage (fixed safety rule) -> match -> dispatch -> notify -> schedule the recheck"
+        StartAt: Triage
+        States:
+          Triage:
+            Type: Task
+            Resource: arn:aws:states:::lambda:invoke
+            Parameters: { FunctionName: "${Fn}", Payload: { step: triage, "rescue_id.$": "$.rescue_id" } }
+            OutputPath: $.Payload
+            Next: Routable?
+          Routable?:
+            Type: Choice
+            Choices:
+              - { Variable: $.status, StringEquals: blocked, Next: Notify }
+            Default: Match
+          Match:
+            Type: Task
+            Resource: arn:aws:states:::lambda:invoke
+            Parameters: { FunctionName: "${Fn}", Payload: { step: match, "rescue_id.$": "$.rescue_id" } }
+            OutputPath: $.Payload
+            Next: Dispatch
+          Dispatch:
+            Type: Task
+            Resource: arn:aws:states:::lambda:invoke
+            Parameters: { FunctionName: "${Fn}", Payload: { step: dispatch, "rescue_id.$": "$.rescue_id" } }
+            OutputPath: $.Payload
+            Next: Notify
+          Notify:
+            Type: Task
+            Resource: arn:aws:states:::lambda:invoke
+            Parameters: { FunctionName: "${Fn}", Payload: { step: notify, "rescue_id.$": "$.rescue_id" } }
+            OutputPath: $.Payload
+            Next: ScheduleRecheck
+          ScheduleRecheck:
+            Type: Task
+            Resource: arn:aws:states:::lambda:invoke
+            Parameters: { FunctionName: "${Fn}", Payload: { step: schedule_recheck, "rescue_id.$": "$.rescue_id" } }
+            OutputPath: $.Payload
+            End: true
+
+  WorkflowLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      RetentionInDays: 7
+
+  HttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 20
+        ThrottlingRateLimit: 10
+
+  # ---------------- cost guard (credits only; never real money) ----------------
+  DenyPaidPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      Description: Attached automatically by AWS Budgets to switch off paid AI and maps
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Deny
+            Action: [bedrock:*, geo-routes:*, geo:*]
+            Resource: "*"
+
+  BudgetActionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: budgets.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: attach-deny
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [iam:AttachRolePolicy, iam:DetachRolePolicy]
+                Resource: "*"
+
+  UsageBudget:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetName: !Sub "${AWS::StackName}-usage"
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit: { Amount: !Ref UsageBudgetUSD, Unit: USD }
+        CostTypes: { IncludeCredit: false }
+      NotificationsWithSubscribers:
+        - Notification: { NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 50 }
+          Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AlertEmail }]
+        - Notification: { NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 100 }
+          Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AlertEmail }]
+
+  RealMoneyBudget:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetName: !Sub "${AWS::StackName}-real-money"
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit: { Amount: 1, Unit: USD }
+      NotificationsWithSubscribers:
+        - Notification: { NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 1 }
+          Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AlertEmail }]
+
+  CutPaidOnUsage:
+    Type: AWS::Budgets::BudgetsAction
+    Properties:
+      BudgetName: !Ref UsageBudget
+      NotificationType: ACTUAL
+      ActionType: APPLY_IAM_POLICY
+      ActionThreshold: { Type: PERCENTAGE, Value: 100 }
+      ApprovalModel: AUTOMATIC
+      ExecutionRoleArn: !GetAtt BudgetActionRole.Arn
+      Definition:
+        IamActionDefinition:
+          PolicyArn: !Ref DenyPaidPolicy
+          Roles: [!Ref ApiFunctionRole, !Ref WorkflowFunctionRole]
+      Subscribers: [{ Type: EMAIL, Address: !Ref AlertEmail }]
+
+  CutPaidOnRealMoney:
+    Type: AWS::Budgets::BudgetsAction
+    Properties:
+      BudgetName: !Ref RealMoneyBudget
+      NotificationType: ACTUAL
+      ActionType: APPLY_IAM_POLICY
+      ActionThreshold: { Type: PERCENTAGE, Value: 1 }
+      ApprovalModel: AUTOMATIC
+      ExecutionRoleArn: !GetAtt BudgetActionRole.Arn
+      Definition:
+        IamActionDefinition:
+          PolicyArn: !Ref DenyPaidPolicy
+          Roles: [!Ref ApiFunctionRole, !Ref WorkflowFunctionRole]
+      Subscribers: [{ Type: EMAIL, Address: !Ref AlertEmail }]
+
+Outputs:
+  AppUrl:
+    Description: The whole product (web app + API), HTTPS, no login
+    Value: !Sub "https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com/"
+  StateMachineArn:
+    Value: !Ref RescueWorkflow
+  WorkflowFunctionName:
+    Value: !Ref WorkflowFunction
+  TableName:
+    Value: !Ref Table
+  PhotoBucketName:
+    Value: !Ref PhotoBucket

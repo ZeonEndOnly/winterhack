@@ -82,3 +82,38 @@ def test_serves_web_and_blocks_traversal(call):
 def test_bootstrap_says_what_is_on(call):
     c, b = call("GET", "/api/bootstrap")
     assert c == 200 and b["features"]["workflow"] == "local" and len(b["recipients"]) == 10
+
+
+def test_step_function_entry_points_match_local_run(call):
+    """The Step Functions path (one Lambda call per step) gives the same result as the local run."""
+    from surplus.api import create_rescue, handler
+    from surplus.store import get_store
+    import surplus.api as api_mod
+    r = create_rescue({"donor": {"name": "X"}, "venue": VENUE, "dishes": DISHES[:1]})
+    s = get_store()
+    fresh = {**r, "id": "SS-STEP01", "status": "posted", "drops": [], "timeline": []}
+    fresh["dishes"] = [{k: v for k, v in d.items() if k not in ("risk", "window", "routable")} for d in r["dishes"]]
+    s.put_rescue(fresh)
+    for step in ("triage", "match", "dispatch", "notify", "schedule_recheck"):
+        out = handler({"step": step, "rescue_id": "SS-STEP01"})
+    assert out["status"] == "dispatched"
+    assert [d["servings"] for d in s.get_rescue("SS-STEP01")["drops"]] != []
+
+
+def test_dynamo_store_roundtrip(monkeypatch):
+    moto = pytest.importorskip("moto")
+    import boto3
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "ap-south-1")
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "x")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "x")
+    with moto.mock_aws():
+        boto3.client("dynamodb").create_table(
+            TableName="t", BillingMode="PAY_PER_REQUEST",
+            AttributeDefinitions=[{"AttributeName": "pk", "AttributeType": "S"}, {"AttributeName": "sk", "AttributeType": "S"}],
+            KeySchema=[{"AttributeName": "pk", "KeyType": "HASH"}, {"AttributeName": "sk", "KeyType": "RANGE"}])
+        from surplus.store import DynamoStore
+        s = DynamoStore("t")
+        s.seed()
+        assert len(s.recipients()) == 10 and len(s.volunteers()) == 5
+        s.put_rescue({"id": "SS-1", "created_at": "2026-12-19T23:00:00+05:30", "x": 1.5})
+        assert s.get_rescue("SS-1")["x"] == 1.5 and len(s.list_rescues()) == 1

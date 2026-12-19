@@ -256,6 +256,12 @@ def handler(event, context=None):
         r = workflow.STEPS[event["step"]](r)
         store.put_rescue(r)
         return {"rescue_id": r["id"], "status": r["status"]}
+    # Deploy script: {"seed": true} loads the mock Vijayawada recipients and volunteers into DynamoDB
+    if isinstance(event, dict) and event.get("seed"):
+        s = get_store()
+        if hasattr(s, "seed"):
+            s.seed()
+        return {"seeded": True, "recipients": len(s.recipients()), "volunteers": len(s.volunteers())}
     # EventBridge Scheduler: {"recheck": "<id>"}
     if isinstance(event, dict) and "recheck" in event:
         store = get_store()
