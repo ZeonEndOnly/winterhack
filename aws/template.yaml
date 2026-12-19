@@ -100,6 +100,20 @@ Resources:
       Description: Deployed with the stack
 
   # ---------- API: Lambda + API Gateway (HTTP API) ----------
+  PublicApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      CorsConfiguration:
+        AllowOrigins: ["*"]
+        AllowMethods: [GET, POST]
+        AllowHeaders: [content-type]
+      DefaultRouteSettings:            # public, no login: cap traffic so nobody can run up Bedrock/Polly costs
+        ThrottlingBurstLimit: 10
+        ThrottlingRateLimit: 5
+      RouteSettings:
+        "POST /brief": { ThrottlingBurstLimit: 2, ThrottlingRateLimit: 0.2 }
+        "POST /speak": { ThrottlingBurstLimit: 2, ThrottlingRateLimit: 0.2 }
+
   ApiFunction:
     Type: AWS::Serverless::Function
     Properties:
@@ -129,11 +143,11 @@ Resources:
               Action: [bedrock:ApplyGuardrail]
               Resource: !GetAtt BriefGuardrail.GuardrailArn
       Events:
-        Health: { Type: HttpApi, Properties: { Path: /health, Method: GET } }
-        Decision: { Type: HttpApi, Properties: { Path: /decision, Method: GET } }
-        Simulate: { Type: HttpApi, Properties: { Path: /simulate, Method: POST } }
-        Brief: { Type: HttpApi, Properties: { Path: /brief, Method: POST } }
-        Speak: { Type: HttpApi, Properties: { Path: /speak, Method: POST } }
+        Health: { Type: HttpApi, Properties: { ApiId: !Ref PublicApi, Path: /health, Method: GET } }
+        Decision: { Type: HttpApi, Properties: { ApiId: !Ref PublicApi, Path: /decision, Method: GET } }
+        Simulate: { Type: HttpApi, Properties: { ApiId: !Ref PublicApi, Path: /simulate, Method: POST } }
+        Brief: { Type: HttpApi, Properties: { ApiId: !Ref PublicApi, Path: /brief, Method: POST } }
+        Speak: { Type: HttpApi, Properties: { ApiId: !Ref PublicApi, Path: /speak, Method: POST } }
         EveningBrief:
           Type: Schedule
           Properties:
@@ -206,7 +220,7 @@ Resources:
           [Service]
           WorkingDirectory=/opt/grid-dna/app
           Environment=GRID_DNA_ARTIFACTS=/opt/grid-dna/artifacts
-          Environment=GRID_DNA_API_URL=https://${ServerlessHttpApi}.execute-api.${AWS::Region}.amazonaws.com
+          Environment=GRID_DNA_API_URL=https://${PublicApi}.execute-api.${AWS::Region}.amazonaws.com
           Environment=GRID_DNA_AWS_REGION=${AWS::Region}
           ExecStart=/usr/bin/python3.11 -m streamlit run module_c/streamlit_app.py --server.port 80 --server.headless true --server.enableCORS false --server.enableXsrfProtection false
           Restart=always
@@ -256,7 +270,7 @@ Outputs:
     Value: !Sub "https://${DashboardCdn.DomainName}"
   ApiUrl:
     Description: GRID DNA API
-    Value: !Sub "https://${ServerlessHttpApi}.execute-api.${AWS::Region}.amazonaws.com"
+    Value: !Sub "https://${PublicApi}.execute-api.${AWS::Region}.amazonaws.com"
   ArtifactsBucketName:
     Value: !Ref ArtifactsBucket
   BriefsTableName:
