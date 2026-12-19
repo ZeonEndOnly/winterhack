@@ -12,7 +12,7 @@ Parameters:
     Description: Bedrock model or inference-profile ID for the brief (empty = template wording only)
   DashboardInstanceType:
     Type: String
-    Default: t3.micro
+    Default: t3.small
   AlertEmail:
     Type: String
     Description: Email that receives budget alerts (AWS sends a confirmation link first)
