@@ -23,7 +23,7 @@ MIN_USEFUL_MIN = 20             # below this, there is no realistic time to pick
 
 # Keyword lists, checked in order high -> medium -> low. Unknown dishes default to high (fail safe).
 _HIGH = ["rice", "biryani", "biriyani", "pulao", "pulav", "khichdi", "pongal", "curd", "dahi", "raita", "paneer",
-         "kheer", "payasam", "halwa", "rabdi", "rasmalai", "basundi", "milk", "cream", "malai", "makhani", "khoya", "kulfi",
+         "kheer", "payasam", "pudding", "double ka meetha", "shahi tukda", "halwa", "rabdi", "rasmalai", "basundi", "milk", "cream", "malai", "makhani", "khoya", "kulfi",
          "egg", "chicken", "mutton", "lamb", "goat", "beef", "pork", "ham", "sausage", "fish", "prawn", "shrimp",
          "crab", "meat", "keema", "kebab", "kabab", "tikka", "korma", "butter masala", "gulab jamun", "barfi", "burfi",
          "peda", "kalakand", "rasgulla", "rasagulla", "sandesh", "cham cham", "milk cake", "kova", "khova",
