@@ -1,8 +1,0 @@
-artifacts/
-data/
-__pycache__/
-*.pyc
-.pytest_cache/
-.venv/
-.streamlit/secrets.toml
-build/
