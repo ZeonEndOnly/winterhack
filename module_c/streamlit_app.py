@@ -74,7 +74,7 @@ if api_client.base_url():
         st.caption(f"{SOURCE_NOTE.get(latest['source'], latest['source'])} · model `{latest.get('model_id', '-')}` · "
                    f"written {latest.get('sk')} ({latest.get('trigger')}) · stored in DynamoDB")
         if st.button("🔊 Listen (Amazon Polly)"):
-            sp, _, e3 = api_client.call("POST", "/speak", {"lang": lang_code, "text": latest["text"]})
+            sp, _, e3 = api_client.call("POST", "/speak", {"lang": lang_code})
             if sp and sp.get("mp3_base64"):
                 import base64
                 st.audio(base64.b64decode(sp["mp3_base64"]), format="audio/mp3")

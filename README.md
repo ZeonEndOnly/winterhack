@@ -104,7 +104,7 @@ python aws/deploy.py --destroy                  # tear everything down
 
 ## Cost guard (built for a credits-only account)
 
-* Real-time caps: API Gateway throttling (briefs and speech about one every 5 s, everything else 5/s) and Lambda reserved concurrency of 2.
+* Real-time caps: API Gateway throttling (briefs and speech about one every 5 s, everything else 5/s); the speech route only reads the stored brief, never caller text.
 * Backstop: two AWS Budgets. One tracks usage *before* credits (default $15/month); the other trips at the first cent of real money *after* credits. Either one automatically attaches a deny-Bedrock/Polly policy to the Lambda and stops the EC2 server, and emails you. Billing data lags by hours, which is why the real-time caps come first.
 * Cheapest sensible sizes: t3.small (free-tier eligible on this account), arm64 Lambda, on-demand DynamoDB, CloudFront free tier.
 

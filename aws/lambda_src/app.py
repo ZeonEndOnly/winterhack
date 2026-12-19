@@ -5,7 +5,7 @@ Routes
   GET  /decision                    tonight's decision: facts (computed by code), freshness, latest stored brief
   POST /simulate                    {"group","day_type","shift_pct","participation","peak":[..],"dest":[..]}
   POST /brief                       {"lang":"en"|"hi"} -> Bedrock-worded, Guardrail-checked, number-verified brief
-  POST /speak                       {"lang"} -> the latest brief read aloud by Amazon Polly (mp3, base64)
+  POST /speak                       {"lang"} -> the latest stored brief (never caller text) read aloud by Amazon Polly (mp3, base64)
 Scheduled (EventBridge)            precompute tonight's brief in English and Hindi before the evening peak
 
 Environment: ARTIFACTS_BUCKET, BUNDLE_KEY, BRIEFS_TABLE, BEDROCK_MODEL_ID, GUARDRAIL_ID, GUARDRAIL_VERSION,
@@ -130,9 +130,8 @@ def route(method: str, path: str, body: dict) -> dict:
     if path == "/speak" and method == "POST":
         import base64
         lang = (body or {}).get("lang", "en")
-        text = (body or {}).get("text") or ((_latest(lang) or {}).get("text")) or template_brief(bundle()["facts"], lang)
-        if len(text) > 1500:
-            return _resp(400, {"error": "text too long"})
+        # Only speak the stored brief or the template, never caller-supplied text (keeps Polly use bounded).
+        text = ((_latest(lang) or {}).get("text")) or template_brief(bundle()["facts"], lang)
         if _polly is None:
             return _resp(501, {"error": "speech needs Amazon Polly (not available in local mode)"})
         voice, code = VOICE.get(lang, VOICE["en"])

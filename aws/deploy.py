@@ -78,6 +78,7 @@ def main() -> None:
     ap.add_argument("--model-id", default="")
     ap.add_argument("--alert-email", help="email for budget alerts (required for a full deploy)")
     ap.add_argument("--usage-budget", default="15", help="USD of monthly usage before credits at which paid parts switch off")
+    ap.add_argument("--no-cdn", action="store_true", help="skip CloudFront (dashboard on plain http)")
     ap.add_argument("--data-only", action="store_true")
     ap.add_argument("--destroy", action="store_true")
     a = ap.parse_args()
@@ -114,7 +115,7 @@ def main() -> None:
     aws("cloudformation", "deploy", "--template-file", str(packaged), "--stack-name", a.stack,
         "--capabilities", "CAPABILITY_IAM", "CAPABILITY_AUTO_EXPAND",
         "--parameter-overrides", f"BedrockModelId={a.model_id}", f"AlertEmail={a.alert_email}",
-        f"UsageBudgetUSD={a.usage_budget}", "--no-fail-on-empty-changeset",
+        f"UsageBudgetUSD={a.usage_budget}", f"EnableCdn={'false' if a.no_cdn else 'true'}", "--no-fail-on-empty-changeset",
         capture=False, region=R)
     o = outputs(a.stack, R)
     upload_data(o["ArtifactsBucketName"], R)

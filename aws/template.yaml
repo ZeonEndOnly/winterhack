@@ -16,6 +16,11 @@ Parameters:
   AlertEmail:
     Type: String
     Description: Email that receives budget alerts (AWS sends a confirmation link first)
+  EnableCdn:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+    Description: Put CloudFront (HTTPS) in front of the dashboard. New accounts may need AWS verification first.
   UsageBudgetUSD:
     Type: Number
     Default: 15
@@ -31,6 +36,7 @@ Parameters:
 
 Conditions:
   HasModel: !Not [!Equals [!Ref BedrockModelId, ""]]
+  UseCdn: !Equals [!Ref EnableCdn, "true"]
 
 Globals:
   Function:
@@ -127,7 +133,6 @@ Resources:
       CodeUri: ../build/lambda
       Handler: app.handler
       Description: GRID DNA decision, simulator and Bedrock brief API
-      ReservedConcurrentExecutions: 2      # hard cap on parallel runs, whatever the traffic
       Environment:
         Variables:
           ARTIFACTS_BUCKET: !Ref ArtifactsBucket
@@ -256,6 +261,7 @@ Resources:
 
   DashboardCdn:
     Type: AWS::CloudFront::Distribution
+    Condition: UseCdn
     Properties:
       DistributionConfig:
         Enabled: true
@@ -410,7 +416,7 @@ Resources:
 Outputs:
   DashboardUrl:
     Description: Public dashboard (no login)
-    Value: !Sub "https://${DashboardCdn.DomainName}"
+    Value: !If [UseCdn, !Sub "https://${DashboardCdn.DomainName}", !Sub "http://${DashboardInstance.PublicDnsName}"]
   ApiUrl:
     Description: GRID DNA API
     Value: !Sub "https://${PublicApi}.execute-api.${AWS::Region}.amazonaws.com"
