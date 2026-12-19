@@ -35,7 +35,6 @@ Globals:
     Runtime: python3.12
     Architectures: [arm64]
     MemorySize: 512
-    CodeUri: ../build/lambda
     Handler: surplus.api.handler
     Environment:
       Variables:
@@ -116,6 +115,7 @@ Resources:
     Type: AWS::Serverless::Function
     Properties:
       Description: Shaadi Surplus web app + API
+      CodeUri: ../build/lambda      # per function: `aws cloudformation package` does not read Globals
       Timeout: 29
       Environment:
         Variables:
@@ -156,6 +156,7 @@ Resources:
     Type: AWS::Serverless::Function
     Properties:
       Description: Shaadi Surplus workflow steps (triage, match, dispatch, notify, recheck) and seeding
+      CodeUri: ../build/lambda
       Timeout: 30
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref Table }

@@ -75,7 +75,10 @@ def main():
             resp = tf.name
         aws(["lambda", "invoke", "--function-name", outs["WorkflowFunctionName"], "--cli-binary-format",
              "raw-in-base64-out", "--payload", json.dumps({"reset_demo": True}), resp], a.profile)
-        print("Reset:", Path(resp).read_text())
+        reset = Path(resp).read_text()
+        print("Reset:", reset)
+        if "errorMessage" in reset:
+            sys.exit("Reset failed.")
         return
 
     if not a.alert_email:
@@ -99,7 +102,10 @@ def main():
         resp = tf.name
     aws(["lambda", "invoke", "--function-name", outs["WorkflowFunctionName"], "--cli-binary-format", "raw-in-base64-out",
          "--payload", json.dumps({"seed": True}), resp], a.profile)
-    print("Seeded:", Path(resp).read_text())
+    seeded = Path(resp).read_text()
+    print("Seeded:", seeded)
+    if "errorMessage" in seeded or '"seeded": true' not in seeded:
+        sys.exit("Seeding failed, so the app is not working yet. Fix the error above and deploy again.")
     print("\nLive app:", outs["AppUrl"])
     print("Confirm the SNS subscription email AWS just sent, so pickup alerts arrive.")
 
