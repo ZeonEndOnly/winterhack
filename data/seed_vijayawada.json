@@ -1,0 +1,24 @@
+{
+  "note": "MOCK DATA for the demo. Names are invented; locations are real Vijayawada localities (approximate centre points). Replace with real partner NGOs and shelters before any real use.",
+  "city": "Vijayawada",
+  "recipients": [
+    {"id": "R01", "name": "Night shelter, One Town (mock)", "type": "night_shelter", "lat": 16.5180, "lon": 80.6100, "capacity": 120, "accepts_nonveg": true, "open": "24h", "area": "One Town"},
+    {"id": "R02", "name": "Railway station street cluster (mock)", "type": "street_cluster", "lat": 16.5180, "lon": 80.6200, "capacity": 80, "accepts_nonveg": true, "open": ["19:00", "03:00"], "area": "Railway station"},
+    {"id": "R03", "name": "Old-age home, Patamata (mock)", "type": "old_age_home", "lat": 16.4920, "lon": 80.6650, "capacity": 40, "accepts_nonveg": false, "open": ["06:00", "22:30"], "area": "Patamata"},
+    {"id": "R04", "name": "Children's home, Gunadala (mock)", "type": "orphanage", "lat": 16.5300, "lon": 80.6600, "capacity": 60, "accepts_nonveg": false, "open": ["06:00", "23:00"], "area": "Gunadala"},
+    {"id": "R05", "name": "Night shelter, Ajit Singh Nagar (mock)", "type": "night_shelter", "lat": 16.5380, "lon": 80.6330, "capacity": 90, "accepts_nonveg": true, "open": "24h", "area": "Ajit Singh Nagar"},
+    {"id": "R06", "name": "Community kitchen, Bhavanipuram (mock)", "type": "ngo_kitchen", "lat": 16.5300, "lon": 80.5950, "capacity": 150, "accepts_nonveg": true, "open": ["05:00", "01:00"], "area": "Bhavanipuram"},
+    {"id": "R07", "name": "Bus stand street cluster, Krishna Lanka (mock)", "type": "street_cluster", "lat": 16.5000, "lon": 80.6200, "capacity": 50, "accepts_nonveg": true, "open": ["20:00", "04:00"], "area": "Krishna Lanka"},
+    {"id": "R08", "name": "Women's shelter, Governorpet (mock)", "type": "night_shelter", "lat": 16.5120, "lon": 80.6290, "capacity": 45, "accepts_nonveg": false, "open": "24h", "area": "Governorpet"},
+    {"id": "R09", "name": "Old-age home, Auto Nagar (mock)", "type": "old_age_home", "lat": 16.4900, "lon": 80.6850, "capacity": 35, "accepts_nonveg": true, "open": ["06:00", "21:30"], "area": "Auto Nagar"},
+    {"id": "R10", "name": "Hostel for migrant workers, Labbipet (mock)", "type": "night_shelter", "lat": 16.5050, "lon": 80.6480, "capacity": 70, "accepts_nonveg": true, "open": "24h", "area": "Labbipet"}
+  ],
+  "volunteers": [
+    {"id": "V01", "name": "Ravi (NSS unit, mock)", "vehicle": "bike", "lat": 16.4990, "lon": 80.6520, "available": true},
+    {"id": "V02", "name": "Sana (mock)", "vehicle": "car", "lat": 16.5100, "lon": 80.6400, "available": true},
+    {"id": "V03", "name": "Kiran (mock)", "vehicle": "auto", "lat": 16.5250, "lon": 80.6250, "available": true},
+    {"id": "V04", "name": "Divya (college club, mock)", "vehicle": "scooter", "lat": 16.4880, "lon": 80.6700, "available": true},
+    {"id": "V05", "name": "Arjun (mock)", "vehicle": "van", "lat": 16.5350, "lon": 80.6100, "available": false}
+  ],
+  "demo_venue": {"name": "Sri Lakshmi Function Hall (mock)", "address": "Benz Circle, Vijayawada", "lat": 16.4970, "lon": 80.6560}
+}

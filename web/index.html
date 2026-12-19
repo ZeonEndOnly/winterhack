@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Shaadi Surplus: wedding food to night shelters, before it spoils</title>
+  <meta name="description" content="Post leftover wedding food in a minute. A fixed safety rule sets the rescue window; the app routes it to night shelters and dispatches a volunteer.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22%3E%3Ctext y=%22.9em%22 font-size=%2290%22%3E🍲%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="top">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">🍲</span>
+      <div>
+        <h1>Shaadi Surplus</h1>
+        <p class="tag">Wedding food to night shelters, before it spoils</p>
+      </div>
+    </div>
+    <nav aria-label="Main">
+      <ul class="tabs" role="list">
+        <li><a href="#post" data-tab="post">Post surplus</a></li>
+        <li><a href="#rescues" data-tab="rescues">Rescues <span class="count" id="activeCount" aria-label="active rescues"></span></a></li>
+        <li><a href="#tonight" data-tab="tonight">Tonight</a></li>
+      </ul>
+    </nav>
+  </header>
+
+  <div id="banner" class="banner" role="status"></div>
+
+  <main id="main" tabindex="-1">
+    <!-- ============ POST ============ -->
+    <section id="tab-post" class="tab" aria-labelledby="h-post">
+      <h2 id="h-post">Post leftover food</h2>
+      <p class="lead">For caterers and families. Takes about a minute. Nothing is collected until a volunteer checks the food at pickup.</p>
+
+      <form id="postForm" novalidate>
+        <fieldset class="card">
+          <legend>1. Where is the food?</legend>
+          <div class="grid2">
+            <label>Caterer or family name
+              <input name="donor" autocomplete="organization" required placeholder="e.g. Ramesh Caterers">
+            </label>
+            <label>Venue
+              <input name="venue_name" required>
+            </label>
+          </div>
+          <label>Address
+            <input name="venue_address" autocomplete="street-address">
+          </label>
+          <div class="row">
+            <button type="button" class="secondary" id="useLocation">Use my current location</button>
+            <span class="hint" id="locHint"></span>
+          </div>
+          <input type="hidden" name="lat"><input type="hidden" name="lon">
+        </fieldset>
+
+        <fieldset class="card">
+          <legend>2. Photo of the vessels (optional)</legend>
+          <p class="hint">The AI suggests dishes and servings from the photo. You check every number before posting.</p>
+          <div class="row">
+            <label class="file">
+              <span>Take or choose a photo</span>
+              <input type="file" id="photo" accept="image/*" capture="environment">
+            </label>
+            <button type="button" id="estimateBtn" disabled>Estimate from photo</button>
+          </div>
+          <img id="photoPreview" alt="" hidden>
+          <p class="hint" id="estimateNote" aria-live="polite"></p>
+        </fieldset>
+
+        <fieldset class="card">
+          <legend>3. Dishes left over</legend>
+          <p class="hint">Rice, curd, paneer, meat and gravies are safe for 2 hours after they leave the heat. Dry items like roti get 4 hours. This rule is fixed; the AI never changes it.</p>
+          <div id="dishes"></div>
+          <button type="button" class="secondary" id="addDish">+ Add a dish</button>
+        </fieldset>
+
+        <div class="errors" id="postErrors" role="alert" tabindex="-1"></div>
+        <button type="submit" class="primary big" id="postBtn">Post for rescue</button>
+      </form>
+
+      <div id="postResult" tabindex="-1"></div>
+    </section>
+
+    <!-- ============ RESCUES ============ -->
+    <section id="tab-rescues" class="tab" aria-labelledby="h-rescues" hidden>
+      <h2 id="h-rescues">Rescues tonight</h2>
+      <p class="lead">For volunteers and NGOs. Each drop shows how long the food stays safe. Check the food before you take it.</p>
+      <div class="row">
+        <button type="button" class="secondary" id="refreshRescues">Refresh</button>
+        <span class="hint" id="rescuesUpdated"></span>
+      </div>
+      <div id="rescueList" aria-live="polite"></div>
+    </section>
+
+    <!-- ============ TONIGHT ============ -->
+    <section id="tab-tonight" class="tab" aria-labelledby="h-tonight" hidden>
+      <h2 id="h-tonight">Tonight in <span id="cityName">the city</span></h2>
+      <div class="cards3">
+        <div class="card stat" id="coldCard"></div>
+        <div class="card stat" id="impactCard"></div>
+        <div class="card stat" id="forecastCard"></div>
+      </div>
+      <h3>Shelters and partners</h3>
+      <p class="hint" id="seedNote"></p>
+      <div class="table-wrap"><table id="recipientsTable"><caption class="sr">Recipients and their capacity tonight</caption>
+        <thead><tr><th scope="col">Name</th><th scope="col">Type</th><th scope="col">Room tonight</th><th scope="col">Food</th><th scope="col">Open</th></tr></thead>
+        <tbody></tbody></table></div>
+      <h3>How it runs</h3>
+      <p class="hint" id="featureLine"></p>
+    </section>
+  </main>
+
+  <template id="dishTpl">
+    <div class="dish" role="group">
+      <div class="grid4">
+        <label>Dish <input name="name" required placeholder="e.g. Veg Biryani"></label>
+        <label>Servings left <input name="servings" type="number" min="1" max="1500" inputmode="numeric" required></label>
+        <label>Cooked at <input name="cooked_at" type="time" required></label>
+        <fieldset class="inline"><legend>Type</legend>
+          <label class="radio"><input type="radio" value="veg" checked> Veg</label>
+          <label class="radio"><input type="radio" value="nonveg"> Non-veg</label>
+        </fieldset>
+      </div>
+      <div class="row">
+        <label class="check"><input type="checkbox" name="kept_hot"> Kept hot (on flame or in a hot case)</label>
+        <label class="offheat" hidden>Taken off the heat at <input name="off_heat_at" type="time"></label>
+        <span class="risk" aria-live="polite"></span>
+        <button type="button" class="link remove">Remove</button>
+      </div>
+      <p class="hint ai" hidden></p>
+    </div>
+  </template>
+
+  <footer class="foot">
+    <p>Code decides: the safety window, who gets the food and which volunteer goes. The AI only suggests dishes from a photo and rewords notes. Mock shelters and volunteers for the demo are labelled “(mock)”.</p>
+  </footer>
+  <script src="app.js"></script>
+</body>
+</html>

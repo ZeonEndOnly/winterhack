@@ -1,0 +1,139 @@
+"""Storage. DynamoDB on AWS (one table), a JSON file locally. Same interface, so the engine never knows which."""
+from __future__ import annotations
+
+import json
+import os
+import threading
+from decimal import Decimal
+from pathlib import Path
+
+SEED = Path(__file__).resolve().parents[2] / "data" / "seed_vijayawada.json"
+
+
+def load_seed() -> dict:
+    p = SEED if SEED.exists() else Path(__file__).resolve().parent / "seed_vijayawada.json"
+    return json.loads(p.read_text(encoding="utf-8"))
+
+
+def _plain(o):
+    if isinstance(o, Decimal):
+        return int(o) if o == int(o) else float(o)
+    if isinstance(o, list):
+        return [_plain(x) for x in o]
+    if isinstance(o, dict):
+        return {k: _plain(v) for k, v in o.items()}
+    return o
+
+
+def _ddb(o):
+    if isinstance(o, float):
+        return Decimal(str(o))
+    if isinstance(o, list):
+        return [_ddb(x) for x in o]
+    if isinstance(o, dict):
+        return {k: _ddb(v) for k, v in o.items() if v is not None}
+    return o
+
+
+class LocalStore:
+    def __init__(self, path: str | None = None):
+        self.path = Path(path or os.environ.get("SURPLUS_LOCAL_DB", "local_db.json"))
+        self.lock = threading.Lock()
+        if not self.path.exists():
+            self.reset()
+
+    def reset(self):
+        seed = load_seed()
+        self._write({"rescues": {}, "recipients": {r["id"]: r for r in seed["recipients"]},
+                     "volunteers": {v["id"]: v for v in seed["volunteers"]}})
+
+    def _read(self) -> dict:
+        return json.loads(self.path.read_text(encoding="utf-8"))
+
+    def _write(self, d: dict):
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(d, indent=1), encoding="utf-8")
+        tmp.replace(self.path)
+
+    def get_rescue(self, rid: str) -> dict | None:
+        return self._read()["rescues"].get(rid)
+
+    def put_rescue(self, r: dict):
+        with self.lock:
+            d = self._read()
+            d["rescues"][r["id"]] = r
+            self._write(d)
+
+    def list_rescues(self) -> list[dict]:
+        return sorted(self._read()["rescues"].values(), key=lambda r: r["created_at"], reverse=True)
+
+    def recipients(self) -> list[dict]:
+        return list(self._read()["recipients"].values())
+
+    def volunteers(self) -> list[dict]:
+        return list(self._read()["volunteers"].values())
+
+    def put_volunteer(self, v: dict):
+        with self.lock:
+            d = self._read()
+            d["volunteers"][v["id"]] = v
+            self._write(d)
+
+
+class DynamoStore:
+    """Single table: pk = RESCUE | RECIPIENT | VOLUNTEER, sk = id. Fine for hackathon scale (scan per type)."""
+
+    def __init__(self, table: str):
+        import boto3
+        from boto3.dynamodb.conditions import Key
+        self.t = boto3.resource("dynamodb").Table(table)
+        self.Key = Key
+
+    def _all(self, pk: str) -> list[dict]:
+        items, kw = [], {"KeyConditionExpression": self.Key("pk").eq(pk)}
+        while True:
+            r = self.t.query(**kw)
+            items += [_plain(json.loads(i["doc"])) if "doc" in i else _plain(i) for i in r["Items"]]
+            if "LastEvaluatedKey" not in r:
+                return items
+            kw["ExclusiveStartKey"] = r["LastEvaluatedKey"]
+
+    def _put(self, pk: str, obj: dict):
+        self.t.put_item(Item={"pk": pk, "sk": obj["id"], "doc": json.dumps(obj)})
+
+    def get_rescue(self, rid: str) -> dict | None:
+        r = self.t.get_item(Key={"pk": "RESCUE", "sk": rid}).get("Item")
+        return json.loads(r["doc"]) if r else None
+
+    def put_rescue(self, r: dict):
+        self._put("RESCUE", r)
+
+    def list_rescues(self) -> list[dict]:
+        return sorted(self._all("RESCUE"), key=lambda r: r["created_at"], reverse=True)
+
+    def recipients(self) -> list[dict]:
+        return self._all("RECIPIENT")
+
+    def volunteers(self) -> list[dict]:
+        return self._all("VOLUNTEER")
+
+    def put_volunteer(self, v: dict):
+        self._put("VOLUNTEER", v)
+
+    def seed(self):
+        s = load_seed()
+        for r in s["recipients"]:
+            self._put("RECIPIENT", r)
+        for v in s["volunteers"]:
+            self._put("VOLUNTEER", v)
+
+
+_store = None
+
+
+def get_store():
+    global _store
+    if _store is None:
+        table = os.environ.get("TABLE_NAME")
+        _store = DynamoStore(table) if table else LocalStore()
+    return _store
