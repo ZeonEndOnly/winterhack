@@ -37,7 +37,8 @@ _LOW = ["roti", "chapati", "naan", "kulcha", "paratha", "puri", "poori", "bhatur
         "boondi", "chikki", "bread", "bun", "cookies", "biscuit", "murukku", "chakli"]
 # Words that mean the dish is not vegetarian, whatever the form says (fail safe for veg-only places).
 NONVEG = ["egg", "chicken", "mutton", "lamb", "goat", "beef", "pork", "ham", "sausage", "fish", "prawn", "shrimp",
-          "crab", "meat", "keema", "kheema", "non veg", "nonveg", "non-veg"]
+          "crab", "meat", "keema", "kheema", "non veg", "nonveg", "non-veg",
+          "seekh", "kabab", "kebab", "anda", "murgh", "gosht", "haleem"]
 
 
 def looks_nonveg(dish_name: str) -> bool:

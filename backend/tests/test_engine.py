@@ -142,3 +142,29 @@ def test_milk_sweets_and_meat_snacks_are_high_risk_and_meat_is_never_veg():
         assert rules.risk_class(name) == "high", name
     assert rules.looks_nonveg("Chicken Biryani") and rules.looks_nonveg("Egg curry")
     assert not rules.looks_nonveg("Eggless cake") and not rules.looks_nonveg("Veg Pulao")
+
+
+def _never_veg(name):
+    from surplus.api import _clean_dishes
+    [d] = _clean_dishes([{"name": name, "veg": True, "servings": 10, "cooked_at": "2026-12-01T20:00:00+05:30"}])
+    assert rules.looks_nonveg(name) and d["veg"] is False
+
+
+def test_seekh_kabab_is_never_veg():
+    _never_veg("Seekh Kabab")
+
+
+def test_anda_curry_is_never_veg():
+    _never_veg("Anda Curry")
+
+
+def test_murgh_makhani_is_never_veg():
+    _never_veg("Murgh Makhani")
+
+
+def test_gosht_is_never_veg():
+    _never_veg("Gosht")
+
+
+def test_haleem_is_never_veg():
+    _never_veg("Haleem")
