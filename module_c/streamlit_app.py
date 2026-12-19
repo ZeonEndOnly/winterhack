@@ -7,7 +7,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import pandas as pd  # noqa: E402
 import streamlit as st  # noqa: E402
 
-from module_c import data_access as da, ui  # noqa: E402
+from module_c import api_client, data_access as da, ui  # noqa: E402
 
 ui.setup("Executive overview")
 
@@ -44,6 +44,59 @@ if pcs is not None and summ:
     st.caption("Peak share is a share of energy in the peak window, not proof of cause. Effects are scenario estimates, not verified savings.")
 else:
     ui.not_available("Peak contribution by segment")
+
+# ---- tonight's brief (Bedrock on AWS when configured, otherwise the fixed template) ----
+st.subheader("Tonight's brief")
+lang = st.radio("Language", ["English", "हिंदी"], horizontal=True, label_visibility="collapsed")
+lang_code = "hi" if lang != "English" else "en"
+SOURCE_NOTE = {
+    "bedrock": "Worded by Amazon Bedrock, Guardrail on, every number checked against the facts",
+    "template": "Fixed template (no AI model configured)",
+    "template_after_check": "Bedrock draft used a number not in the facts, so the fixed template is shown",
+    "template_after_guardrail": "Bedrock Guardrail blocked the draft, so the fixed template is shown",
+    "template_after_error": "Bedrock unavailable, so the fixed template is shown",
+    "refused_stale": "Refused: data too old to advise on",
+}
+if api_client.base_url():
+    dec, ms, err = api_client.call("GET", f"/decision?lang={lang_code}")
+    latest = (dec or {}).get("latest_brief")
+    if st.button("Write tonight's brief now with Amazon Bedrock", type="primary"):
+        with st.spinner("Lambda → Bedrock → Guardrail → number check ..."):
+            res, ms2, err2 = api_client.call("POST", "/brief", {"lang": lang_code})
+        if res:
+            latest = {"text": res["text"], "source": res["source"], "model_id": res.get("model_id"),
+                      "sk": "just now", "trigger": "api", "problems": res.get("problems", [])}
+            st.caption(f"Round trip {ms2:.0f} ms")
+        else:
+            st.error(f"API call failed: {err2}")
+    if latest:
+        st.info(latest["text"], icon="📝")
+        st.caption(f"{SOURCE_NOTE.get(latest['source'], latest['source'])} · model `{latest.get('model_id', '-')}` · "
+                   f"written {latest.get('sk')} ({latest.get('trigger')}) · stored in DynamoDB")
+        if st.button("🔊 Listen (Amazon Polly)"):
+            sp, _, e3 = api_client.call("POST", "/speak", {"lang": lang_code, "text": latest["text"]})
+            if sp and sp.get("mp3_base64"):
+                import base64
+                st.audio(base64.b64decode(sp["mp3_base64"]), format="audio/mp3")
+            else:
+                st.caption(f"Speech unavailable: {e3 or (sp or {}).get('error')}")
+        if latest.get("problems"):
+            with st.expander("Why the AI draft was not used"):
+                st.write(latest["problems"])
+    elif dec:
+        st.info(dec["template_brief"], icon="📝")
+        st.caption("No stored brief yet. EventBridge writes one every day at 17:30 IST.")
+    else:
+        st.warning(f"AWS API unreachable ({err}). Showing nothing rather than a guess.")
+else:
+    try:
+        from brief.facts import build_facts
+        from brief.writer import write_brief
+        b = write_brief(build_facts(da.artifacts_dir()), lang=lang_code)
+        st.info(b["text"], icon="📝")
+        st.caption(SOURCE_NOTE.get(b["source"], b["source"]) + " · set GRID_DNA_API_URL to use Bedrock on AWS")
+    except Exception:  # noqa: BLE001
+        ui.not_available("Tonight's brief")
 
 # ---- KPIs ----
 c = st.columns(5)

@@ -7,7 +7,7 @@ import pandas as pd  # noqa: E402
 import streamlit as st  # noqa: E402
 
 from contracts.windows import slot_to_hhmm  # noqa: E402
-from module_c import charts, data_access as da, ui  # noqa: E402
+from module_c import api_client, charts, data_access as da, ui  # noqa: E402
 
 ui.setup("Peak Relief Simulator", "🎚️")
 cfg = da.config()
@@ -63,3 +63,13 @@ for c in r.caveats:
 if det and (det["peak_start"], det["peak_end"]) != tuple(pk):
     st.info(f"Detected system peak for {day}s is {det['peak_start']}-{det['peak_end']}.")
 st.caption(f"Simulator: `{sim_source}`")
+
+if api_client.base_url():
+    res, ms, err = api_client.call("POST", "/simulate", {"group": grp, "day_type": day, "shift_pct": shift,
+                                                        "participation": part, "peak": list(pk), "dest": list(dest)})
+    if res:
+        same = abs(res["system_peak_cut_kw"] - sys_red) < 0.01
+        st.success(f"Same scenario on AWS Lambda: system peak cut {res['system_peak_cut_kw']:,.1f} kW in {ms:.0f} ms "
+                   f"{'(matches)' if same else '(differs: check data versions)'}", icon="☁️")
+    else:
+        st.caption(f"AWS Lambda check unavailable: {err}")

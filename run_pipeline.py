@@ -4,6 +4,7 @@
   python run_pipeline.py --mock     # mock artifacts, no raw data needed
   python run_pipeline.py --fake-raw # generate synthetic raw data in data/ first, then run A and B
   add --no-app to stop before launching Streamlit
+  deploy to AWS afterwards with: python aws/deploy.py --model-id <bedrock model id>
 """
 from __future__ import annotations
 
@@ -46,6 +47,7 @@ def main() -> None:
         step("Validate A", [PY, "contracts/validate.py", art, "--only", "a"])
         step("Module B", [PY, "module_b/run_b.py", "--artifacts", art])
         step("Validate all", [PY, "contracts/validate.py", art])
+    step("API bundle (for AWS Lambda / local API)", [PY, "aws/export_bundle.py", "--artifacts", art])
     if a.no_app:
         print("\nPipeline finished. Start the app with: streamlit run module_c/streamlit_app.py")
         return

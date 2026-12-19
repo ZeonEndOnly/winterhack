@@ -45,7 +45,7 @@ def simulate(
     spd = 24 * 60 // interval_minutes
     caveats = [CAVEAT]
 
-    base = (curve[["slot", "kw"]].groupby("slot", as_index=True)["kw"].sum()
+    base = (curve[["slot", "kw"]].groupby("slot", as_index=True)["kw"].sum(min_count=1)
             .reindex(range(spd)))
     n_missing = int(base.isna().sum())
     if n_missing:

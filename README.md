@@ -1,63 +1,127 @@
-# GRID DNA: smart meter peak intelligence
+# GRID DNA: the evening peak, decided before it starts
 
-**Who it is for:** a distribution utility's demand-side planner who has to decide, before the
-evening peak, *which group of consumers to approach first* to bring the peak down.
+> **It's 5:30 PM on a December evening in India.** Geysers and room heaters are about to come on with the lights.
+> The distribution company's demand planner *(persona: Priya, demand-side planner at a city discom)* has thirty
+> minutes and one question: **which consumers do I ask to shift load tonight, and how much would it help?**
 
-**The one decision it supports:** "Which consumer segment should get a time-of-day offer first,
-and roughly how much peak would that relieve?" The home page answers that in one line, with the
-evidence, the data source and its age, and an honest confidence level.
+GRID DNA answers that with one card: *approach this segment first; they use X% of peak energy; a 10% shift would cut
+the system peak by about Y kW*. Every number comes from code. Amazon Bedrock only puts it into words (English or
+Hindi), a Bedrock Guardrail blocks accusations and personal data, and a checker rejects any number that is not in the
+facts. If the data is more than 7 days old, it refuses to advise.
 
-## How it works
+**Live demo:** `<DashboardUrl after deploy>` (no login) · **API:** `<ApiUrl>` · **Video:** `<YouTube link>`
+
+## What the planner sees
+
+1. **Tonight's brief** (home page): the decision, its evidence, confidence, data age, and a 🔊 button (Amazon Polly).
+2. **Peak Relief Simulator**: drag "share of peak use moved" and "participation"; watch the system peak fall. Energy is
+   conserved exactly (moved, not saved), and the same scenario is re-run on AWS Lambda to prove it matches.
+3. **Action centre**: recommendations with evidence and assumptions, and meters flagged *for review only*.
+4. **Consumer fingerprints** and **Peak intelligence**: how the segments were found and who drives the peak.
+5. **How it runs on AWS**: each service and its one job, with a live health check.
+
+## Architecture (ap-south-1, one SAM template)
+
+```mermaid
+flowchart LR
+  raw[Smart-meter data] --> A[Module A\nclean, flag, features,\nK-Means segments]
+  A --> B[Module B\npeaks, PCS, PRPS,\nsimulator, anomalies,\nrecommendations]
+  B --> S3[(Amazon S3\nartifacts)]
+  S3 --> L[AWS Lambda\n/decision /simulate\n/brief /speak]
+  APIGW[API Gateway] --> L
+  EB[EventBridge\n17:30 IST] --> L
+  L --> BR[Amazon Bedrock\n+ Guardrail]
+  L --> P[Amazon Polly]
+  L --> D[(DynamoDB\nbrief log)]
+  S3 --> UI[Streamlit on EC2\nbehind CloudFront]
+  UI --> APIGW
+  UI --> Planner((Planner))
+```
+
+| AWS service | Its one job |
+|---|---|
+| S3 | Versioned store for every pipeline output; the single source the API and dashboard read |
+| Lambda | Decision, simulator and brief writer (pure Python, no heavy dependencies) |
+| API Gateway (HTTP API) | Public HTTPS API |
+| Bedrock | Words the brief from facts that code computed |
+| Bedrock Guardrails | Denies theft/tampering accusations and money promises; blocks or masks personal data |
+| Polly | Reads the brief aloud in Indian English or Hindi (neural voice Kajal) |
+| DynamoDB | Logs every brief: text, source (Bedrock or template), model, checks, data version |
+| EventBridge | Writes tonight's brief at 17:30 IST, before the 18:00 peak, without anyone asking |
+| EC2 + CloudFront | Hosts the dashboard over HTTPS with no login |
+| CloudFormation (SAM) | Creates all of it with one command |
+
+## Code decides, AI only words
 
 ```
- raw meter data ──► [A] Data & Fingerprints ──► artifacts/a_* ──► [B] Peak, Anomaly & Actions ──► artifacts/b_*
-                                                     │                                             │
-                                                     └────────────► [C] Dashboard ◄────────────────┘
-                                                                     (calls B's simulate() live)
+facts (pandas, tested) ─► stale? ──yes──► "No advice tonight: data too old"
+                           │no
+                           ▼
+              Bedrock Converse + Guardrail ──blocked──► fixed template
+                           │
+                           ▼
+              number/time/word checker ──fails──► fixed template (and the rejected draft is logged)
+                           │passes
+                           ▼
+                     brief shown + stored in DynamoDB
 ```
 
-| Module | What it does | Run alone |
-|---|---|---|
-| `contracts/` | Shared contract: config, schemas, validator, mock artifact generator | `python contracts/make_mock_artifacts.py && python contracts/validate.py artifacts/` |
-| `module_a/` | Load raw tables (column names mapped in `raw_columns.yaml`), clean with quality flags (never deletes or zero-fills), detect cumulative registers and resets, check against register reads, build fingerprint features, K-Means segments with plain-language labels, segment profiles | `python module_a/run_a.py --data data/` |
-| `module_b/` | Group load curves, detected peak windows, Peak Contribution Share, Peak Relief Potential Score, the energy-conserving `simulate()`, 5/10/15% sensitivity, anomaly screens joined to meter events (always "requires review"), rule-based recommendations | `python module_b/run_b.py` |
-| `module_c/` | Streamlit app: Executive overview, Consumer fingerprints, Peak intelligence, Peak Relief Simulator, Action centre. One data-access layer; every page survives a missing file | `streamlit run module_c/streamlit_app.py` |
+The UI always says which path produced the text.
 
-## Run it (one command)
+## Run it
 
 ```bash
 pip install -r requirements.txt
-python run_pipeline.py --mock        # try the app on mock artifacts, no data needed
-python run_pipeline.py --fake-raw    # generate messy synthetic raw data, run A -> B -> app
-python run_pipeline.py               # real hackathon tables placed in data/
-pytest                               # 59 tests: cleaning rules, simulator, contract, every page
+python run_pipeline.py --mock          # mock data, opens the dashboard (no AWS, no raw data)
+python run_pipeline.py --fake-raw      # messy synthetic raw data -> Module A -> Module B -> dashboard
+python run_pipeline.py                 # real tables in data/
+python aws/local_api.py                # replay the Lambda API locally; then set GRID_DNA_API_URL=http://localhost:8787
+pytest                                 # 105 tests
 ```
 
-Put the raw tables in `data/` as `meter_load_survey`, `meter_registers`, `meter_events`,
-`meter_power_fail_events`, `consumer_billing`, `consumer_details` (`.csv`, `.csv.gz`, `.parquet` or `.xlsx`).
-If a column has a different name, add it to `module_a/raw_columns.yaml`; no code change needed.
+### Deploy to AWS (needs only the AWS CLI and Python)
+
+```bash
+aws configure                                   # region ap-south-1
+python run_pipeline.py --mock --no-app          # or a real run
+python aws/deploy.py --model-id <bedrock model or inference profile id>
+python aws/deploy.py --data-only                # after a new pipeline run
+python aws/deploy.py --destroy                  # tear everything down
+```
+
+## Repository map
+
+| Folder | What |
+|---|---|
+| `contracts/` | The interface between modules: config, schemas, validator, mock generator ([CONTRACT.md](contracts/CONTRACT.md)) |
+| `module_a/` | Raw data → clean intervals with quality flags (never deletes or zero-fills), features, segments. Raw column names mapped in `raw_columns.yaml` |
+| `module_b/` | Peak windows, Peak Contribution Share, Peak Relief Potential Score, `simulate()`, anomaly screens, recommendations |
+| `module_c/` | Streamlit dashboard, one data-access layer, every page survives a missing file |
+| `brief/` | Facts, Bedrock writer, number checker |
+| `aws/` | SAM template, Lambda code, deploy script, local API, AWS tests |
+| `docs/` | Write-up, video script, AI tools used |
 
 ## Honesty built in
 
-* Every page shows which data it is using, who produced it and how old it is. Mock data is labelled in red.
-* Peak Contribution Share is a share of energy, not a causal claim.
-* Simulator results always carry "Scenario estimate, not verified savings", and energy is conserved exactly (tested).
-* Anomalies are statistical screens marked "requires review". The code never calls anything theft or a fault.
-* No INR figure is shown unless tariff data supports it.
-* Meter IDs stay masked; raw data and artifacts are git-ignored.
+* Sources and data age on every page; mock data is labelled in red.
+* Peak Contribution Share is an energy share, not a causal claim.
+* Every scenario says "Scenario estimate, not verified savings". No rupee figure without tariff data.
+* Anomalies are screens marked "requires review"; code and Guardrail both stop the word "theft".
+* Meter IDs stay masked. Raw data and artifacts are never committed.
 
 ## Built vs planned
 
 | Item | Status |
 |---|---|
 | Contract, validator, mock generator | Built, tested |
-| Module A cleaning, features, segmentation | Built, tested on synthetic raw data; **column mapping must be confirmed on the real tables** |
-| Module B peak, PCS, PRPS, simulator, anomalies, recommendations | Built, tested |
-| Module C five-page dashboard + `run_pipeline.py` | Built, tested (each page with mock data and with files missing) |
-| AWS deployment (required by Winter Hacks) | **Not built yet** |
-| Bedrock wording layer with Guardrail | **Not built yet** |
-| Demo video, write-up, architecture diagram | Not started |
+| Module A (cleaning, features, segmentation) | Built, tested on synthetic raw data. **Not yet run on the real hackathon tables** (not available yet) |
+| Module B (peaks, PCS, PRPS, simulator, anomalies, recommendations) | Built, tested |
+| Dashboard (6 pages) + one-command pipeline | Built, tested |
+| Brief: Bedrock + Guardrail + number checker + stale refusal | Built, tested with a stubbed Bedrock; live once deployed |
+| Lambda API, Polly, DynamoDB log, EventBridge schedule, SAM template | Built, tested with mocked AWS; **deployment pending** |
+| Live URL, video, Builder Center blog | Pending |
 
-## Tech
+## Credits
 
-Python 3.10+, pandas, pyarrow, scikit-learn, Streamlit, Plotly, PyYAML, pytest.
+Built during Winter Hacks 2026 (17-20 Dec 2026). AI tools used are listed in [docs/AI_TOOLS.md](docs/AI_TOOLS.md).
+Open-source libraries: pandas, NumPy, PyArrow, scikit-learn, Streamlit, Plotly, PyYAML, boto3 (all under their own licences).

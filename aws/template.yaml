@@ -1,0 +1,267 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  GRID DNA - smart-meter peak intelligence. S3 holds the pipeline output, Lambda + API Gateway serve the
+  decision and simulator, Bedrock (with a Guardrail) words the evening brief, Polly reads it aloud, DynamoDB logs every brief,
+  EventBridge writes the brief before the evening peak, EC2 + CloudFront host the dashboard.
+
+Parameters:
+  BedrockModelId:
+    Type: String
+    Default: ""
+    Description: Bedrock model or inference-profile ID for the brief (empty = template wording only)
+  DashboardInstanceType:
+    Type: String
+    Default: t3.small
+  BriefScheduleIST:
+    Type: String
+    Default: "cron(0 12 * * ? *)"
+    Description: EventBridge schedule in UTC. 12:00 UTC = 17:30 IST, before the 18:00 peak.
+  MaxDataAgeDays:
+    Type: Number
+    Default: 7
+    Description: Refuse to advise when the data is older than this
+
+Conditions:
+  HasModel: !Not [!Equals [!Ref BedrockModelId, ""]]
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Timeout: 30
+    MemorySize: 512
+    Architectures: [arm64]
+
+Resources:
+  # ---------- Data: S3 holds every artifact the pipeline writes ----------
+  ArtifactsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      VersioningConfiguration: { Status: Enabled }
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }
+
+  # ---------- Audit: DynamoDB keeps every brief, its source and checks ----------
+  BriefsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: pk, AttributeType: S }
+        - { AttributeName: sk, AttributeType: S }
+      KeySchema:
+        - { AttributeName: pk, KeyType: HASH }
+        - { AttributeName: sk, KeyType: RANGE }
+
+  # ---------- Safety: Bedrock Guardrail on every brief ----------
+  BriefGuardrail:
+    Type: AWS::Bedrock::Guardrail
+    Properties:
+      Name: !Sub "${AWS::StackName}-brief-guardrail"
+      Description: Keeps the planner brief factual, non-accusatory and free of personal data
+      BlockedInputMessaging: "This request was blocked by the GRID DNA guardrail."
+      BlockedOutputsMessaging: "The brief was blocked by the GRID DNA guardrail."
+      TopicPolicyConfig:
+        TopicsConfig:
+          - Name: Accusations
+            Type: DENY
+            Definition: Claims or hints that a consumer or meter is stealing electricity, tampering, committing fraud or has a faulty meter.
+            Examples:
+              - "These meters show electricity theft."
+              - "This household is tampering with its meter."
+          - Name: FinancialPromises
+            Type: DENY
+            Definition: Guarantees of money saved or bills reduced for consumers.
+            Examples:
+              - "Customers are guaranteed to save 500 rupees."
+      SensitiveInformationPolicyConfig:
+        PiiEntitiesConfig:
+          - { Type: NAME, Action: ANONYMIZE }
+          - { Type: PHONE, Action: BLOCK }
+          - { Type: EMAIL, Action: BLOCK }
+          - { Type: ADDRESS, Action: ANONYMIZE }
+      ContentPolicyConfig:
+        FiltersConfig:
+          - { Type: HATE, InputStrength: HIGH, OutputStrength: HIGH }
+          - { Type: INSULTS, InputStrength: HIGH, OutputStrength: HIGH }
+          - { Type: MISCONDUCT, InputStrength: HIGH, OutputStrength: HIGH }
+          - { Type: PROMPT_ATTACK, InputStrength: HIGH, OutputStrength: NONE }
+
+  BriefGuardrailVersion:
+    Type: AWS::Bedrock::GuardrailVersion
+    Properties:
+      GuardrailIdentifier: !GetAtt BriefGuardrail.GuardrailId
+      Description: Deployed with the stack
+
+  # ---------- API: Lambda + API Gateway (HTTP API) ----------
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../build/lambda
+      Handler: app.handler
+      Description: GRID DNA decision, simulator and Bedrock brief API
+      Environment:
+        Variables:
+          ARTIFACTS_BUCKET: !Ref ArtifactsBucket
+          BUNDLE_KEY: artifacts/api_bundle.json
+          BRIEFS_TABLE: !Ref BriefsTable
+          BEDROCK_MODEL_ID: !Ref BedrockModelId
+          GUARDRAIL_ID: !GetAtt BriefGuardrail.GuardrailId
+          GUARDRAIL_VERSION: !GetAtt BriefGuardrailVersion.Version
+          MAX_DATA_AGE_DAYS: !Ref MaxDataAgeDays
+      Policies:
+        - S3ReadPolicy: { BucketName: !Ref ArtifactsBucket }
+        - DynamoDBCrudPolicy: { TableName: !Ref BriefsTable }
+        - Statement:
+            - Effect: Allow
+              Action: [bedrock:InvokeModel, bedrock:InvokeModelWithResponseStream]
+              Resource: "*"
+            - Effect: Allow
+              Action: [polly:SynthesizeSpeech]
+              Resource: "*"
+            - Effect: Allow
+              Action: [bedrock:ApplyGuardrail]
+              Resource: !GetAtt BriefGuardrail.GuardrailArn
+      Events:
+        Health: { Type: HttpApi, Properties: { Path: /health, Method: GET } }
+        Decision: { Type: HttpApi, Properties: { Path: /decision, Method: GET } }
+        Simulate: { Type: HttpApi, Properties: { Path: /simulate, Method: POST } }
+        Brief: { Type: HttpApi, Properties: { Path: /brief, Method: POST } }
+        Speak: { Type: HttpApi, Properties: { Path: /speak, Method: POST } }
+        EveningBrief:
+          Type: Schedule
+          Properties:
+            Schedule: !Ref BriefScheduleIST
+            Description: Write tonight's brief before the evening peak
+            Input: '{"trigger": "schedule"}'
+
+  # ---------- Dashboard: Streamlit on EC2, served over HTTPS by CloudFront ----------
+  DashboardRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - { Effect: Allow, Principal: { Service: ec2.amazonaws.com }, Action: sts:AssumeRole }
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+      Policies:
+        - PolicyName: read-artifacts
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [s3:GetObject, s3:ListBucket]
+                Resource: [!GetAtt ArtifactsBucket.Arn, !Sub "${ArtifactsBucket.Arn}/*"]
+
+  DashboardProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties: { Roles: [!Ref DashboardRole] }
+
+  DashboardSG:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Dashboard HTTP from CloudFront and browsers
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: 0.0.0.0/0 }
+
+  DashboardInstance:
+    Type: AWS::EC2::Instance
+    Properties:
+      InstanceType: !Ref DashboardInstanceType
+      ImageId: "{{resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64}}"
+      IamInstanceProfile: !Ref DashboardProfile
+      SecurityGroupIds: [!GetAtt DashboardSG.GroupId]
+      Tags: [{ Key: Name, Value: !Sub "${AWS::StackName}-dashboard" }]
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -x
+          dnf install -y python3.11 python3.11-pip unzip
+          mkdir -p /opt/grid-dna
+          cat > /opt/grid-dna/refresh.sh <<'EOS'
+          #!/bin/bash
+          # Pull the latest app code and artifacts from S3; restart the app when the code changes.
+          B=${ArtifactsBucket}
+          cd /opt/grid-dna
+          aws s3 cp s3://$B/app/app.zip app.zip.new --quiet || exit 0
+          if ! cmp -s app.zip.new app.zip; then
+            mv app.zip.new app.zip && rm -rf app && mkdir app && unzip -q app.zip -d app
+            python3.11 -m pip install -q -r app/requirements-dashboard.txt
+            systemctl restart grid-dna || true
+          fi
+          mkdir -p artifacts && aws s3 sync s3://$B/artifacts/ artifacts/ --delete --quiet
+          EOS
+          chmod +x /opt/grid-dna/refresh.sh
+          cat > /etc/systemd/system/grid-dna.service <<EOS
+          [Unit]
+          Description=GRID DNA dashboard
+          After=network-online.target
+          [Service]
+          WorkingDirectory=/opt/grid-dna/app
+          Environment=GRID_DNA_ARTIFACTS=/opt/grid-dna/artifacts
+          Environment=GRID_DNA_API_URL=https://${ServerlessHttpApi}.execute-api.${AWS::Region}.amazonaws.com
+          Environment=GRID_DNA_AWS_REGION=${AWS::Region}
+          ExecStart=/usr/bin/python3.11 -m streamlit run module_c/streamlit_app.py --server.port 80 --server.headless true --server.enableCORS false --server.enableXsrfProtection false
+          Restart=always
+          [Install]
+          WantedBy=multi-user.target
+          EOS
+          cat > /etc/systemd/system/grid-dna-refresh.service <<EOS
+          [Service]
+          Type=oneshot
+          ExecStart=/opt/grid-dna/refresh.sh
+          EOS
+          cat > /etc/systemd/system/grid-dna-refresh.timer <<EOS
+          [Timer]
+          OnBootSec=30
+          OnUnitActiveSec=2min
+          [Install]
+          WantedBy=timers.target
+          EOS
+          systemctl daemon-reload
+          systemctl enable grid-dna.service
+          systemctl enable --now grid-dna-refresh.timer
+
+  DashboardCdn:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: GRID DNA dashboard
+        DefaultCacheBehavior:
+          TargetOriginId: dashboard
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods: [GET, HEAD, OPTIONS, PUT, POST, PATCH, DELETE]
+          CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad          # Managed-CachingDisabled
+          OriginRequestPolicyId: 216adef6-5c7f-47e4-b989-5492eafa07d3  # Managed-AllViewer
+        Origins:
+          - Id: dashboard
+            DomainName: !GetAtt DashboardInstance.PublicDnsName
+            CustomOriginConfig:
+              OriginProtocolPolicy: http-only
+              HTTPPort: 80
+              OriginReadTimeout: 60
+              OriginKeepaliveTimeout: 60
+
+Outputs:
+  DashboardUrl:
+    Description: Public dashboard (no login)
+    Value: !Sub "https://${DashboardCdn.DomainName}"
+  ApiUrl:
+    Description: GRID DNA API
+    Value: !Sub "https://${ServerlessHttpApi}.execute-api.${AWS::Region}.amazonaws.com"
+  ArtifactsBucketName:
+    Value: !Ref ArtifactsBucket
+  BriefsTableName:
+    Value: !Ref BriefsTable
+  GuardrailId:
+    Value: !GetAtt BriefGuardrail.GuardrailId
+  BedrockMode:
+    Value: !If [HasModel, !Sub "Bedrock ${BedrockModelId} with Guardrail", "Template wording (no model set)"]
