@@ -76,3 +76,14 @@ def test_stale_data_refused(facts):
 
 def test_mock_is_labelled(facts):
     assert write_brief(facts)["demo_data"] is True
+
+
+def test_built_age_across_time_zones():
+    from datetime import datetime, timezone
+    from brief.facts import built_age
+    # built at 10:30 IST (written with zone), read on a UTC server at 05:00 UTC = same instant
+    now_utc = datetime(2026, 12, 19, 5, 0, tzinfo=timezone.utc)
+    assert built_age("2026-12-19T10:30:00+05:30", now_utc).total_seconds() == 0
+    # naive timestamps are taken as IST, and an age is never negative
+    assert built_age("2026-12-19T10:30:00", now_utc).total_seconds() == 0
+    assert built_age("2026-12-18T10:00:00", now_utc).days == 1

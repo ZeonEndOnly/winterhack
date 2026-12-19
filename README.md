@@ -33,7 +33,7 @@ flowchart LR
   L --> BR[Amazon Bedrock\n+ Guardrail]
   L --> P[Amazon Polly]
   L --> D[(DynamoDB\nbrief log)]
-  S3 --> UI[Streamlit on EC2\nbehind CloudFront]
+  S3 --> UI[Streamlit on EC2]
   UI --> APIGW
   UI --> Planner((Planner))
 ```
@@ -48,7 +48,7 @@ flowchart LR
 | Polly | Reads the brief aloud in Indian English or Hindi (neural voice Kajal) |
 | DynamoDB | Logs every brief: text, source (Bedrock or template), model, checks, data version |
 | EventBridge | Writes tonight's brief at 17:30 IST, before the 18:00 peak, without anyone asking |
-| EC2 + CloudFront | Hosts the dashboard over HTTPS with no login |
+| EC2 | Hosts the dashboard with no login (plain http today; CloudFront HTTPS is in the template, switched on with one flag once AWS verifies the account) |
 | CloudFormation (SAM) | Creates all of it with one command |
 | AWS Budgets | Emails at 20%/60% of a usage budget; at 100%, or at the first cent charged after credits, cuts off Bedrock/Polly and stops the server |
 
@@ -106,7 +106,7 @@ python aws/deploy.py --destroy                  # tear everything down
 
 * Real-time caps: API Gateway throttling (briefs and speech about one every 5 s, everything else 5/s); the speech route only reads the stored brief, never caller text.
 * Backstop: two AWS Budgets. One tracks usage *before* credits (default $15/month); the other trips at the first cent of real money *after* credits. Either one automatically attaches a deny-Bedrock/Polly policy to the Lambda and stops the EC2 server, and emails you. Billing data lags by hours, which is why the real-time caps come first.
-* Cheapest sensible sizes: t3.small (free-tier eligible on this account), arm64 Lambda, on-demand DynamoDB, CloudFront free tier.
+* Cheapest sensible sizes: t3.small (free-tier eligible on this account), arm64 Lambda, on-demand DynamoDB, CloudFront optional (`--no-cdn`).
 
 ## Honesty built in
 
@@ -124,8 +124,9 @@ python aws/deploy.py --destroy                  # tear everything down
 | Module A (cleaning, features, segmentation) | Built, tested on synthetic raw data. **Not yet run on the real hackathon tables** (not available yet) |
 | Module B (peaks, PCS, PRPS, simulator, anomalies, recommendations) | Built, tested |
 | Dashboard (6 pages) + one-command pipeline | Built, tested |
-| Brief: Bedrock + Guardrail + number checker + stale refusal | Built, tested with a stubbed Bedrock; live once deployed |
-| Lambda API, Polly, DynamoDB log, EventBridge schedule, SAM template | Built, tested with mocked AWS; **deployment pending** |
+| Brief: Bedrock + Guardrail + number checker + stale refusal | Built, tested with a stubbed Bedrock. **Live deploy uses the fixed template**: this new AWS account is not yet allowed to call Bedrock models (Support case open) |
+| Lambda API, Polly, DynamoDB log, EventBridge schedule, budgets, SAM template | Built, tested, **deployed in ap-south-1** (19 Dec 2026) |
+| CloudFront HTTPS in front of the dashboard | In the template, off until AWS verifies the account |
 | Live URL, video, Builder Center blog | Pending |
 
 ## Credits

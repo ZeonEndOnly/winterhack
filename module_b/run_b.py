@@ -84,7 +84,7 @@ def main() -> int:
 
     mpath = art / "manifest.json"
     m = json.loads(mpath.read_text()) if mpath.exists() else {}
-    m.update({"contract_version": cfg["contract_version"], "created_at": datetime.now().isoformat(timespec="seconds"),
+    m.update({"contract_version": cfg["contract_version"], "created_at": datetime.now().astimezone().isoformat(timespec="seconds"),
               "producer": "B" if m.get("producer") != "mock" else "mock",
               "source_split": m.get("source_split", [a.split]), "interval_minutes": iv})
     mpath.write_text(json.dumps(m, indent=2))

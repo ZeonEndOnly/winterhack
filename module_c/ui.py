@@ -1,7 +1,6 @@
 """Shared page furniture: source/freshness strip, 'not available yet' states, small formatters."""
 from __future__ import annotations
 
-from datetime import datetime
 
 import streamlit as st
 
@@ -26,7 +25,8 @@ def _sidebar():
             st.error("MOCK DATA. Numbers are synthetic, for building and demo only.")
         created = m.get("created_at", "")
         try:
-            age = datetime.now() - datetime.fromisoformat(created)
+            from brief.facts import built_age
+            age = built_age(created)
             age_s = f"{age.days} d ago" if age.days else f"{age.seconds // 3600} h {age.seconds % 3600 // 60} min ago"
         except Exception:  # noqa: BLE001
             age_s = "unknown"

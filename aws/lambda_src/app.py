@@ -109,6 +109,7 @@ def route(method: str, path: str, body: dict) -> dict:
         f = b["facts"]
         lang = (body or {}).get("lang", "en")
         return _resp(200, {"facts": f, "freshness": freshness(f, now=_now_ist()), "template_brief": template_brief(f, lang),
+                           "model_configured": bool(os.environ.get("BEDROCK_MODEL_ID")),
                            "latest_brief": _latest(lang), "recommendations": b["recommendations"],
                            "source": {"bucket": os.environ.get("ARTIFACTS_BUCKET", "local"), "s3_last_modified": _cache.get("last_modified"),
                                       "producer": b["manifest"].get("producer")}})

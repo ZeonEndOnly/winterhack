@@ -60,8 +60,10 @@ SOURCE_NOTE = {
 if api_client.base_url():
     dec, ms, err = api_client.call("GET", f"/decision?lang={lang_code}")
     latest = (dec or {}).get("latest_brief")
-    if st.button("Write tonight's brief now with Amazon Bedrock", type="primary"):
-        with st.spinner("Lambda → Bedrock → Guardrail → number check ..."):
+    ai_on = bool((dec or {}).get("model_configured"))
+    label = "Write tonight's brief now with Amazon Bedrock" if ai_on else "Write tonight's brief now (fixed template, Bedrock off)"
+    if st.button(label, type="primary"):
+        with st.spinner("Lambda → Bedrock → Guardrail → number check ..." if ai_on else "Lambda → template → number check ..."):
             res, ms2, err2 = api_client.call("POST", "/brief", {"lang": lang_code})
         if res:
             latest = {"text": res["text"], "source": res["source"], "model_id": res.get("model_id"),
@@ -110,8 +112,8 @@ sysw = next((p for p in (pw or []) if p["group"] == "all" and p["day_type"] == "
 c[2].metric("System peak (weekday)", f"{sysw['peak_start']}-{sysw['peak_end']}" if sysw else "n/a",
             help=f"Peak {sysw['peak_kw']:.1f} kW, PAR {sysw['par']:.2f}" if sysw else None)
 c[3].metric("Consumer segments", len(summ) if summ else "n/a")
-c[4].metric("Meters to review", an["meter_id"].nunique() if an is not None else "n/a",
-            help="Statistical screens only; every flag requires review")
+c[4].metric("Meters to review", an[an["score"] >= 0.6]["meter_id"].nunique() if an is not None else "n/a",
+            help="Meters with an anomaly score of 0.6 or more (same rule as the brief). Statistical screens only; every flag requires review")
 
 left, right = st.columns([3, 2])
 with left:

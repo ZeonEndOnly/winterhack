@@ -6,10 +6,22 @@ dict, which is what the Lambda and the Bedrock writer receive.
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 MAX_AGE_DAYS_DEFAULT = 7
+IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def as_ist(dt: datetime) -> datetime:
+    """Timestamps without a zone are taken as IST (the project's clock); zoned ones are converted."""
+    return dt.replace(tzinfo=IST) if dt.tzinfo is None else dt.astimezone(IST)
+
+
+def built_age(built_at: str, now: datetime | None = None) -> timedelta:
+    """How long ago the artifacts were built, safe across machines in different time zones."""
+    age = as_ist(now or datetime.now(IST)) - as_ist(datetime.fromisoformat(built_at))
+    return max(age, timedelta(0))
 
 
 def build_facts(art: Path) -> dict:
@@ -59,10 +71,8 @@ def build_facts(art: Path) -> dict:
 
 def freshness(facts: dict, now: datetime | None = None, max_age_days: int = MAX_AGE_DAYS_DEFAULT) -> dict:
     """How old the artifacts are, and whether they are too old to advise on."""
-    now = now or datetime.now()
     try:
-        built = datetime.fromisoformat(facts["built_at"])
-        age = (now - built).total_seconds() / 86400
+        age = built_age(facts["built_at"], now).total_seconds() / 86400
     except Exception:  # noqa: BLE001
         return {"age_days": None, "stale": True, "reason": "build time unknown"}
     stale = age > max_age_days

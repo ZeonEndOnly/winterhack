@@ -20,7 +20,7 @@ SERVICES = [
     ("Bedrock Guardrails", "Blocks accusations of theft or tampering, money promises and personal data"),
     ("Amazon DynamoDB", "Logs every brief: text, source, model, checks, data version"),
     ("Amazon EventBridge", "Writes the brief at 17:30 IST, before the 18:00 peak"),
-    ("Amazon EC2 + CloudFront", "Hosts this dashboard over HTTPS, no login"),
+    ("Amazon EC2", "Hosts this dashboard, no login (CloudFront HTTPS optional)"),
     ("AWS CloudFormation (SAM)", "Creates all of the above with one command"),
 ]
 st.table({"Service": [s for s, _ in SERVICES], "Its one job": [j for _, j in SERVICES]})
@@ -30,7 +30,7 @@ digraph G { rankdir=LR; node [shape=box, style="rounded,filled", fillcolor="#f1f
   raw [label="Smart-meter data"]; pipe [label="Pipeline\\nA: clean + segment\\nB: peaks + actions"];
   s3 [label="Amazon S3\\nartifacts", fillcolor="#fde68a"]; api [label="API Gateway + Lambda", fillcolor="#fde68a"];
   br [label="Bedrock + Guardrail", fillcolor="#fde68a"]; ddb [label="DynamoDB\\nbrief log", fillcolor="#fde68a"];
-  eb [label="EventBridge\\n17:30 IST", fillcolor="#fde68a"]; ui [label="Dashboard\\nEC2 + CloudFront", fillcolor="#fde68a"];
+  eb [label="EventBridge\\n17:30 IST", fillcolor="#fde68a"]; ui [label="Dashboard\\nEC2", fillcolor="#fde68a"];
   planner [label="Planner", shape=ellipse, fillcolor="#bbf7d0"];
   raw -> pipe -> s3 -> api; s3 -> ui; eb -> api; api -> br; api -> ddb; ui -> api; ui -> planner; }
 """)

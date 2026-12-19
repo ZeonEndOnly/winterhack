@@ -24,7 +24,7 @@ evidence and assumptions, plus meters that need a review (never "theft").
 
 **Where AWS fits.** One SAM template in ap-south-1: S3 (artifacts), Lambda + API Gateway (decision, simulator, brief,
 speech), Bedrock + Guardrails (wording, safety), Polly (brief read aloud), DynamoDB (log of every brief and how it was
-produced), EventBridge (writes the brief at 17:30 IST, before the peak), EC2 + CloudFront (dashboard, no login).
+produced), EventBridge (writes the brief at 17:30 IST, before the peak), EC2 (dashboard, no login; CloudFront HTTPS ready in the template once the account is verified).
 
 **Hard part.** Trust. Meter data is messy and partial, and an AI that invents a number or hints at theft is worse than
 no AI. So quality flags are carried end to end, every page shows its source and age, the simulator conserves energy

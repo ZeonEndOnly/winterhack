@@ -348,7 +348,7 @@ def make(out: Path, n_meters: int, seed: int) -> None:
     (out / "b_recommendations.json").write_text(json.dumps(recs, indent=2))
 
     # ---------- manifest ----------
-    manifest = {"contract_version": cfg["contract_version"], "created_at": datetime.now().isoformat(timespec="seconds"),
+    manifest = {"contract_version": cfg["contract_version"], "created_at": datetime.now().astimezone().isoformat(timespec="seconds"),
                 "producer": "mock", "source_split": ["train", "val", "test"], "interval_minutes": iv}
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2))
     print(f"Wrote mock artifacts for {n_meters} meters to {out}/")
