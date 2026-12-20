@@ -1,6 +1,7 @@
 /* Shaadi Surplus web app. Plain JS, no build step. Every decision comes from the API; this file only shows it. */
-import { chain, corner, grand, loader, mark, toranam } from "./js/muggu.js";
+import { chain, corner, courtyard, loader, mark, toranam } from "./js/muggu.js";
 import { snow } from "./js/snow.js";
+import { stage } from "./js/stage.js";
 import { startIce } from "./js/ice.js";
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -31,15 +32,16 @@ function pillWord(iso) { const m = minsLeft(iso); return m <= 0 ? "Closed" : m <
 
 /* ---------------- look and feel ---------------- */
 function dress() {
-  $("#courtyard").innerHTML = grand() + grand("second");
   $("#logo").innerHTML = mark();
   $("#garland").innerHTML = chain(11);
-  toranam($("#toranam"));
   flourish();
+  stage.start();
+  courtyard($("#courtyard"));
+  toranam($("#toranam"));
   snow.start();
   startIce();
-  const t = $("#snowToggle"), label = () => { t.textContent = snow.on ? "Pause the snow" : "Let it snow"; t.setAttribute("aria-pressed", String(snow.on)); };
-  t.addEventListener("click", () => { snow.toggle(); label(); });
+  const t = $("#snowToggle"), label = () => { t.textContent = stage.playing ? "Pause the snow" : "Let it snow"; };
+  t.addEventListener("click", () => { stage.toggle(); label(); });
   label();
 }
 /** A quarter muggu in the corner of every card that has none yet. */

@@ -1,5 +1,7 @@
 /* Muggu: the rice-flour line drawings on Telugu doorsteps. Dots first, then one line that loops around them.
    Everything is drawn from a few curves, six-fold like a snowflake, so there are no image files. */
+import { stage } from "./stage.js";
+
 const TAU = Math.PI * 2;
 const n1 = x => x.toFixed(1);
 const at = (r, a) => `${n1(r * Math.cos(a))} ${n1(r * Math.sin(a))}`;
@@ -32,11 +34,81 @@ const arms = (n, r0, r1, phase) => each(n, a => {
 
 const svg = (size, body, cls) => `<svg class="${cls}" viewBox="${-size} ${-size} ${size * 2} ${size * 2}" aria-hidden="true" focusable="false">${body}</svg>`;
 
-/** The great courtyard muggu behind the page: three rings, each its own layer so turning them stays cheap. */
-export const grand = (cls = "") => svg(300,
-  `${dots(1, 0, 4, 0)}${petals(6, 8, 52, .5, 0)}${petals(6, 14, 44, .28, TAU / 12)}${dots(6, 60, 3, TAU / 12)}${loops(6, 76, 30)}${dots(6, 92, 3, 0)}`, `muggu in ${cls}`) + svg(300,
-  `${arms(6, 112, 186, TAU / 12)}${petals(6, 112, 178, .25, 0)}${petals(6, 120, 160, .13, 0)}${dots(12, 190, 3, TAU / 24)}`, `muggu mid ${cls}`) + svg(300,
-  `${loops(24, 222, 22)}${dots(24, 232, 2.4, 0)}${petals(24, 250, 284, .1, TAU / 48)}${dots(24, 290, 2, 0)}`, `muggu out ${cls}`);
+/* ---------- the two great muggus behind the page ---------- */
+/* Each ring is drawn once into a picture just big enough for it. After that it is only turned, which costs almost nothing.
+   `r` is how far the ring reaches out of 300, `turn` the seconds for one full turn (minus: the other way). */
+const RINGS = [
+  { r: 108, turn: 240, body: `${dots(1, 0, 4, 0)}${dots(6, 60, 3, TAU / 12)}${dots(6, 92, 3, 0)}${petals(6, 8, 52, .5, 0)}${petals(6, 14, 44, .28, TAU / 12)}${loops(6, 76, 30)}` },
+  { r: 194, turn: -320, body: `${dots(12, 190, 3, TAU / 24)}${arms(6, 112, 186, TAU / 12)}${petals(6, 112, 178, .25, 0)}${petals(6, 120, 160, .13, 0)}` },
+  { r: 294, turn: 480, body: `${dots(24, 232, 2.4, 0)}${dots(24, 290, 2, 0)}${loops(24, 222, 22)}${petals(24, 250, 284, .1, TAU / 48)}` },
+];
+
+/** The night-blue floor, painted once. Rings that don't turn are painted on to it, so they cost nothing afterwards. */
+function paintFloor(W, H, k) {
+  const c = document.createElement("canvas"), g = c.getContext("2d", { alpha: false });
+  c.className = "floor";
+  c.width = Math.ceil(W * k); c.height = Math.ceil(H * k);
+  const night = g.createLinearGradient(0, 0, 0, c.height);
+  night.addColorStop(0, "#123362"); night.addColorStop(.55, "#1d4d80"); night.addColorStop(1, "#173f6e");
+  g.fillStyle = night; g.fillRect(0, 0, c.width, c.height);
+  g.setTransform(c.width * 1.2, 0, 0, c.height * .7, c.width * .78, 0);
+  const glow = g.createRadialGradient(0, 0, 0, 0, 0, 1);
+  glow.addColorStop(0, "rgba(44,102,157,1)"); glow.addColorStop(.6, "rgba(44,102,157,0)");
+  g.fillStyle = glow; g.fillRect(-1, 0, 2, 1);
+  g.setTransform(k, 0, 0, k, 0, 0);
+  return g;
+}
+
+export function courtyard(el) {
+  let rings = [], floor, W = 0, H = 0, beat = 0, later = 0;
+  const settle = r => {                                                  // a finished ring that stays still joins the floor
+    if (r.left.length || r.moves || r.done) return;
+    r.done = true;
+    floor.globalAlpha = r.faint; floor.drawImage(r.c, r.x, r.y, r.size, r.size);
+    r.c.remove();
+  };
+  const finish = () => { for (const r of rings) { r.left.forEach(draw => draw()); r.left = []; settle(r); } };
+  const build = drawIn => {
+    W = el.clientWidth; H = el.clientHeight;
+    const { turning, sharp } = stage.now, vmin = Math.min(W, H), unit = Math.min(1050, vmin * 1.5) / 600, k = Math.min(devicePixelRatio || 1, sharp);
+    floor = paintFloor(W, H, k);
+    el.replaceChildren(floor.canvas);
+    rings = [0, 1].flatMap(m => RINGS.map(ring => {
+      const c = document.createElement("canvas"), g = c.getContext("2d"), size = ring.r * unit * 2;
+      const x = (m ? 300 * unit - Math.min(330, vmin * .4) : W - 300 * unit + Math.min(300, vmin * .32)) - size / 2;
+      const y = (m ? H - 300 * unit + Math.min(330, vmin * .4) : 300 * unit - Math.min(200, vmin * .18)) - size / 2;
+      c.width = c.height = Math.ceil(size * k);
+      Object.assign(c.style, { width: size + "px", height: size + "px", left: x + "px", top: y + "px" });
+      c.className = m ? "second" : "first";
+      const moves = m ? turning > 1 : turning > 0;
+      if (moves) c.style.willChange = "transform";                        // its own layer, so turning never repaints it
+      g.setTransform(unit * k, 0, 0, unit * k, c.width / 2, c.height / 2);
+      g.strokeStyle = g.fillStyle = "#fff"; g.lineWidth = 1.5; g.lineCap = g.lineJoin = "round";
+      const left = [...ring.body.matchAll(/cx="(\S+)" cy="(\S+)" r="(\S+)"| d="([^"]+)"/g)].map(p => () => {
+        if (p[4]) return g.stroke(new Path2D(p[4]));
+        g.beginPath(); g.arc(p[1], p[2], p[3], 0, TAU); g.fill();
+      });
+      el.append(c);
+      return { c, left, moves, x, y, size, faint: m ? .2 : .3, turn: ring.turn, pace: Math.ceil(left.length / 45) };
+    }));
+    if (!drawIn) finish();
+  };
+  build(stage.now.turning > 0 && stage.running);
+  stage.onTick(now => {
+    if (++beat % 2) return;                                              // too slow a turn to need every tick
+    for (const r of rings) {
+      for (let i = 0; i < r.pace && r.left.length; i++) r.left.shift()();   // dots first, then the lines, like a hand drawing it
+      settle(r);
+      if (r.moves) r.c.style.transform = `rotate(${(now / 1000 / r.turn * 360 % 360).toFixed(3)}deg)`;
+    }
+  });
+  let quality = stage.now;
+  stage.onChange(q => { if (q !== quality) { quality = q; build(false); } else if (!stage.running) finish(); });
+  addEventListener("resize", () => {
+    clearTimeout(later);
+    later = setTimeout(() => { if (el.clientWidth !== W || el.clientHeight !== H) build(false); }, 150);
+  });
+}
 
 /** Corner flourish for cards: a quarter of a lotus muggu shows. */
 export const corner = () => svg(100,
@@ -74,13 +146,15 @@ function marigold(x, y, r, deep) {
 }
 const leaf = (x, y, len, lean) => `<path class="leaf" d="M${x} ${y}C${x - 7 + lean} ${y + len * .3} ${x - 5 + lean} ${y + len * .75} ${x + lean} ${y + len}C${x + 5 + lean} ${y + len * .75} ${x + 7 + lean} ${y + len * .3} ${x} ${y}Z"/><path class="vein" d="M${x} ${y + 3}L${x + lean} ${y + len - 5}"/>`;
 
+/** The string of flowers is one still drawing; only the small leaf bunches move. */
 export function toranam(el) {
   const W = 132;
+  let bunches = [], beat = 0;
   const draw = () => {
     const count = Math.ceil(el.clientWidth / W) + 1;
     if (Number(el.dataset.count) === count) return;
     el.dataset.count = count;
-    let out = "";
+    let out = "", leaves = "";
     for (let i = 0; i < count; i++) {
       const x = i * W;
       let swag = "";
@@ -88,10 +162,17 @@ export function toranam(el) {
         const u = k / 10;
         swag += marigold(x + u * W, 6 + 4 * 22 * u * (1 - u), 5.6, k % 2);
       }
-      out += `<g class="swag">${swag}</g><g class="drop-leaf s${i % 3}">${leaf(x, 8, 34, -7)}${leaf(x, 8, 34, 7)}${leaf(x, 8, 42, 0)}${marigold(x, 8, 8, 0)}</g>`;
+      out += swag;
+      leaves += `<svg class="bunch" width="40" height="60" viewBox="-20 0 40 60" aria-hidden="true" focusable="false">${leaf(0, 8, 34, -7)}${leaf(0, 8, 34, 7)}${leaf(0, 8, 42, 0)}${marigold(0, 8, 8, 0)}</svg>`;
     }
-    el.innerHTML = `<svg width="${count * W}" height="60" viewBox="0 0 ${count * W} 60" aria-hidden="true" focusable="false">${out}</svg>`;
+    el.innerHTML = `<svg width="${count * W}" height="60" viewBox="0 0 ${count * W} 60" aria-hidden="true" focusable="false">${out}</svg>${leaves}`;
+    bunches = [...el.querySelectorAll(".bunch")];
+    bunches.forEach((b, i) => { b.style.left = i * W - 20 + "px"; });
   };
   draw();
+  stage.onTick(now => {
+    if (++beat % 4 || !stage.now.sway || scrollY > 70) return;            // they move under a pixel at a time
+    bunches.forEach((b, i) => { b.style.transform = `rotate(${(Math.sin(now / (850 + i % 3 * 140) + i * 2) * 3).toFixed(2)}deg)`; });
+  });
   new ResizeObserver(draw).observe(el);
 }
