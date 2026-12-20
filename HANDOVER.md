@@ -9,6 +9,8 @@ This file is the short list of what is done and what is left. **Submission close
   pickup check (3 checks or "not safe"), delivery, FSSAI Schedule 2 PDF, and the Tonight view.
 - **Frontend:** wedding-night winter design (muggu backdrop, toranam, settling snow, ice buttons).
   It picks a quality level for each device. Add `?quality=high` to the URL to keep full effects for the video.
+  Light and dark themes: follows the device until someone presses the sun/moon button in the header. Pick one before recording.
+- **Late food:** once a drop is past its safety window, the page says "Too late to collect" and shows no pickup button. The server refuses it too.
 - **AWS (ap-south-1):** an earlier version is deployed and was checked with one live rescue.
   Step Functions, DynamoDB, Amazon Location, EventBridge Scheduler and SNS all ran.
   The live URL isn't public because the app has no login. Ask the team for it.
@@ -16,7 +18,7 @@ This file is the short list of what is done and what is left. **Submission close
 
 ## Checked locally on the current main
 
-- The full journey works at desktop and phone size (post → pickup → deliver → PDF → Tonight), with no browser errors.
+- The full journey works at desktop and phone size (post → pickup → deliver → PDF → Tonight), in light and dark, with no browser errors.
 - Fonts and the web app are served by the API Lambda. Binary fonts are sent base64-encoded.
 
 ## Left to do, in order
