@@ -1,13 +1,12 @@
 """HTTP API (API Gateway HTTP API -> Lambda) and the Step Functions / Scheduler entry points.
 
-Also serves the web app itself (index.html, app.js, styles.css), so one HTTPS URL is the whole product and no public
+Also serves the web app itself (everything in web/), so one HTTPS URL is the whole product and no public
 bucket or CloudFront is needed.
 """
 from __future__ import annotations
 
 import base64
 import json
-import mimetypes
 import os
 import re
 import traceback
@@ -21,6 +20,9 @@ from .services import estimate, explain, photos, weather
 from .store import get_store, load_seed
 
 WEB = asset_dir("web").resolve()
+# Fixed here because the system's own list differs by machine and browsers refuse scripts sent with the wrong type.
+WEB_TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+             ".svg": "image/svg+xml; charset=utf-8"}
 SECURITY_HEADERS = {
     "cache-control": "no-store",
     "x-content-type-options": "nosniff",
@@ -30,28 +32,27 @@ SECURITY_HEADERS = {
                                "base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
 }
 
-
 def _resp(code: int, body, ctype: str = "application/json", b64: bool = False, headers: dict | None = None) -> dict:
     if ctype == "application/json":
         body = json.dumps(body, ensure_ascii=False, default=str)
     return {"statusCode": code, "headers": {"content-type": ctype, **SECURITY_HEADERS, **(headers or {})},
             "body": body, "isBase64Encoded": b64}
 
-
 # ---------- pages ----------
 def _web_file(path: str) -> dict:
     f = (WEB / (path.lstrip("/") or "index.html")).resolve()
     if WEB not in f.parents or not f.is_file():
         return _resp(404, {"error": "not found"})
-    ctype = mimetypes.guess_type(f.name)[0] or "application/octet-stream"
-    charset = "; charset=utf-8" if ctype.startswith("text") or "javascript" in ctype else ""
-    return _resp(200, f.read_text(encoding="utf-8"), ctype + charset)
-
+    if f.suffix == ".woff2":
+        return _resp(200, base64.b64encode(f.read_bytes()).decode(), "font/woff2", b64=True,
+                     headers={"cache-control": "public, max-age=86400"})
+    if f.suffix not in WEB_TYPES:
+        return _resp(404, {"error": "not found"})
+    return _resp(200, f.read_text(encoding="utf-8"), WEB_TYPES[f.suffix])
 
 def _light(r: dict) -> dict:
     return {k: r.get(k) for k in ("id", "created_at", "status", "donor", "venue", "summary", "drops", "unplaced",
                                   "dishes", "cold_night", "receipt", "recheck_at")}
-
 
 def bootstrap() -> dict:
     """Everything the page needs on load, including which features are switched on."""
@@ -65,7 +66,6 @@ def bootstrap() -> dict:
                          "location_service": os.environ.get("SURPLUS_USE_LOCATION") == "1",
                          "workflow": "AWS Step Functions" if rescues.STATE_MACHINE_ARN else "local",
                          "storage": "Amazon DynamoDB" if os.environ.get("TABLE_NAME") else "local file"}}
-
 
 # ---------- router ----------
 def route(method: str, path: str, body: dict) -> dict:
@@ -97,7 +97,6 @@ def route(method: str, path: str, body: dict) -> dict:
         return _rescue_route(method, m.group(1), m.group(2) or "", body)
     return _resp(404, {"error": "not found"})
 
-
 def _rescue_route(method: str, rescue_id: str, rest: str, body: dict) -> dict:
     rescue = get_store().get_rescue(rescue_id)
     if not rescue:
@@ -116,7 +115,6 @@ def _rescue_route(method: str, rescue_id: str, rest: str, body: dict) -> dict:
         action = rescues.pickup if m.group(2) == "pickup" else rescues.deliver
         return _resp(200, action(rescue_id, m.group(1), body))
     return _resp(404, {"error": "not found"})
-
 
 # ---------- entry points ----------
 def _direct(event: dict) -> dict | None:
@@ -137,7 +135,6 @@ def _direct(event: dict) -> dict | None:
         s.reset()
         return {"reset": True, "rescues": len(s.list_rescues())}
     return None
-
 
 def handler(event, context=None):
     direct = _direct(event)

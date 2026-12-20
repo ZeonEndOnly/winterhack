@@ -145,7 +145,7 @@ backend/surplus/
   core/              the decisions: safety rules, matching, FSSAI record, forecast, impact
   services/          outside calls: Amazon Location, Bedrock, S3 photos, Open-Meteo
   local_server.py    run it on a laptop
-web/                 index.html, app.js, styles.css (no framework, no build step)
+web/                 index.html, app.js, styles.css, js/ (snow, ice, muggu patterns), fonts/ (no framework, no build step)
 data/                recipients and volunteers (mock), muhurtham dates (VedicFeed)
 infra/template.yaml  every AWS resource (SAM / CloudFormation)
 scripts/deploy.py    build, deploy, reset, destroy
@@ -189,6 +189,8 @@ docs/ARCHITECTURE.md workflow and database design
 | Road travel time | Amazon Location Service when deployed; labelled estimate otherwise | Per request |
 | FSSAI record fields | Food Safety and Standards (Recovery and Distribution of Surplus Food) Regulations, 2019, Schedule 2 ([Ecolex/FAOLEX](https://www.ecolex.org/details/legislation/food-safety-and-standards-recovery-and-distribution-of-surplus-food-regulations-2019-lex-faoc194992/), [Packaging South Asia](https://packagingsouthasia.com/type-of-article/industry-news/fssai-notifies-food-recovery-and-distribution-of-surplus-food-regulations-2019/), [Food Safety Helpline](https://foodsafetyhelpline.com/fssai-drafts-the-recovery-and-distribution-of-surplus-food-regulations-2019/)) | Regulation text, 2019 |
 | Wedding food waste (10–20%, up to 40%) | [Food Tank](https://foodtank.com/?p=27150), [Robin Hood Army #ExtendedGuestList](https://robinhoodarmy.com/extended-guest-list) | Cited in the pitch only |
+
+Typefaces: [Marcellus](https://fonts.google.com/specimen/Marcellus) and [Hind](https://fonts.google.com/specimen/Hind), SIL Open Font License 1.1, served from `web/fonts/`. All patterns, snow and ice are drawn in code.
 
 ## AI tools used
 

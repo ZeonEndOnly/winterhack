@@ -74,7 +74,7 @@ def step_dispatch(rescue: dict) -> dict:
     rescue["status"] = "dispatched"
     log(rescue, "dispatch", volunteers=[d.get("volunteer") for d in rescue["drops"]])
     total = sum(d["servings"] for d in rescue["drops"])
-    rescue["summary"] = (f"{total} servings going to {len(rescue['drops'])} place(s): "
+    rescue["summary"] = (f"{total} servings going to {len(rescue['drops'])} {'place' if len(rescue['drops']) == 1 else 'places'}: "
                          + "; ".join(f"{d['servings']} to {d['recipient']}" for d in rescue["drops"]) + ".")
     return rescue
 

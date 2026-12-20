@@ -5,23 +5,28 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Shaadi Surplus: wedding food to night shelters, before it spoils</title>
   <meta name="description" content="Post leftover wedding food in a minute. A fixed safety rule sets the rescue window; the app routes it to night shelters and dispatches a volunteer.">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22%3E%3Ctext y=%22.9em%22 font-size=%2290%22%3E🍲%3C/text%3E%3C/svg%3E">
+  <meta name="theme-color" content="#12305a">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="fonts/marcellus-400-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
+  <div class="courtyard" id="courtyard" aria-hidden="true"></div>
+  <div class="toranam" id="toranam" aria-hidden="true"></div>
+
   <header class="top">
     <div class="brand">
-      <span class="logo" aria-hidden="true">🍲</span>
+      <span class="logo" id="logo" aria-hidden="true"></span>
       <div>
-        <h1>Shaadi Surplus</h1>
+        <h1><span data-snow="text">Shaadi Surplus</span></h1>
         <p class="tag">Wedding food to night shelters, before it spoils</p>
       </div>
     </div>
     <nav aria-label="Main">
       <ul class="tabs" role="list">
         <li><a href="#post" data-tab="post">Post surplus</a></li>
-        <li><a href="#rescues" data-tab="rescues">Rescues <span class="count" id="activeCount" aria-label="active rescues"></span></a></li>
+        <li><a href="#rescues" data-tab="rescues">Rescues <span class="count" id="activeCount"></span></a></li>
         <li><a href="#tonight" data-tab="tonight">Tonight</a></li>
       </ul>
     </nav>
@@ -32,33 +37,35 @@
   <main id="main" tabindex="-1">
     <!-- ============ POST ============ -->
     <section id="tab-post" class="tab" aria-labelledby="h-post">
-      <h2 id="h-post">Post leftover food</h2>
-      <p class="lead">For caterers and families. Takes about a minute. Nothing is collected until a volunteer checks the food at pickup.</p>
+      <div class="head">
+        <h2 id="h-post">Post leftover food</h2>
+        <p class="lead">For caterers and families. Takes about a minute. Nothing is collected until a volunteer checks the food at pickup.</p>
+      </div>
 
       <form id="postForm" novalidate>
         <fieldset class="card">
           <legend>1. Where is the food?</legend>
           <div class="grid2">
             <label>Caterer or family name
-              <input name="donor" autocomplete="organization" required placeholder="e.g. Ramesh Caterers">
+              <input name="donor" id="donor" autocomplete="organization" required placeholder="e.g. Ramesh Caterers">
             </label>
             <label>Venue
-              <input name="venue_name" required>
+              <input name="venue_name" id="venue_name" required>
             </label>
           </div>
           <label>Address
             <input name="venue_address" autocomplete="street-address">
           </label>
           <div class="row">
-            <button type="button" class="secondary" id="useLocation">Use my current location</button>
-            <span class="hint" id="locHint"></span>
+            <button type="button" id="useLocation">Use my current location</button>
+            <span class="hint" id="locHint" role="status"></span>
           </div>
           <input type="hidden" name="lat"><input type="hidden" name="lon">
         </fieldset>
 
         <fieldset class="card">
           <legend>2. Photo of the vessels (optional)</legend>
-          <p class="hint">The AI suggests dishes and servings from the photo. You check every number before posting.</p>
+          <p class="hint" id="photoHint">The AI suggests dishes and servings from the photo. You check every number before posting.</p>
           <div class="row">
             <label class="file">
               <span>Take or choose a photo</span>
@@ -74,11 +81,11 @@
           <legend>3. Dishes left over</legend>
           <p class="hint">Rice, curd, paneer, milk sweets, meat, egg and gravies get 2 hours after they leave the heat. Dry items like roti get 4 hours. This rule is fixed; the AI never changes it.</p>
           <div id="dishes"></div>
-          <button type="button" class="secondary" id="addDish">+ Add a dish</button>
+          <button type="button" id="addDish">Add another dish</button>
         </fieldset>
 
         <div class="errors" id="postErrors" role="alert" tabindex="-1"></div>
-        <button type="submit" class="primary big" id="postBtn">Post for rescue</button>
+        <button type="submit" class="primary big" id="postBtn" data-snow="button"><span>Post for rescue</span></button>
       </form>
 
       <div id="postResult" tabindex="-1"></div>
@@ -86,30 +93,41 @@
 
     <!-- ============ RESCUES ============ -->
     <section id="tab-rescues" class="tab" aria-labelledby="h-rescues" hidden>
-      <h2 id="h-rescues">Rescues tonight</h2>
-      <p class="lead">For volunteers and NGOs. Each drop shows how long the food stays safe. Check the food before you take it.</p>
-      <div class="row">
-        <button type="button" class="secondary" id="refreshRescues">Refresh</button>
-        <span class="hint" id="rescuesUpdated"></span>
+      <div class="head">
+        <h2 id="h-rescues">Rescues tonight</h2>
+        <p class="lead">For volunteers and NGOs. Each drop shows how long the food stays safe. Check the food before you take it.</p>
+        <div class="row">
+          <button type="button" id="refreshRescues" data-snow="button">Refresh</button>
+          <span class="hint" id="rescuesUpdated"></span>
+        </div>
       </div>
-      <div id="rescueList" aria-live="polite"></div>
+      <div id="rescueList"></div>
     </section>
 
     <!-- ============ TONIGHT ============ -->
     <section id="tab-tonight" class="tab" aria-labelledby="h-tonight" hidden>
-      <h2 id="h-tonight">Tonight in <span id="cityName">the city</span></h2>
-      <div class="cards3">
-        <div class="card stat" id="coldCard"></div>
-        <div class="card stat" id="impactCard"></div>
-        <div class="card stat" id="forecastCard"></div>
+      <div class="head">
+        <h2 id="h-tonight">Tonight in <span id="cityName">the city</span></h2>
       </div>
-      <h3>Shelters and partners</h3>
-      <p class="hint" id="seedNote"></p>
-      <div class="table-wrap"><table id="recipientsTable"><caption class="sr">Recipients and their capacity tonight</caption>
-        <thead><tr><th scope="col">Name</th><th scope="col">Type</th><th scope="col">Servings per night</th><th scope="col">Food</th><th scope="col">Open</th></tr></thead>
-        <tbody></tbody></table></div>
-      <h3>How it runs</h3>
-      <p class="hint" id="featureLine"></p>
+      <div id="tonightStatus"></div>
+      <div id="tonightBody" hidden>
+        <div class="tonight">
+          <div class="card" id="impactCard"></div>
+          <div class="card" id="coldCard"></div>
+          <div class="card" id="forecastCard"></div>
+        </div>
+        <section class="card" aria-labelledby="h-places">
+          <h3 id="h-places">Shelters and partners</h3>
+          <p class="hint" id="seedNote"></p>
+          <div class="table-wrap" tabindex="0" role="region" aria-labelledby="h-places"><table id="recipientsTable"><caption class="sr">Recipients and their capacity tonight</caption>
+            <thead><tr><th scope="col">Name</th><th scope="col">Type</th><th scope="col" class="num">Servings per night</th><th scope="col">Food</th><th scope="col">Open</th></tr></thead>
+            <tbody></tbody></table></div>
+        </section>
+        <section class="card" aria-labelledby="h-runs">
+          <h3 id="h-runs">How it runs</h3>
+          <dl id="featureLine" class="facts"></dl>
+        </section>
+      </div>
     </section>
   </main>
 
@@ -127,16 +145,18 @@
       <div class="row">
         <label class="check"><input type="checkbox" name="kept_hot"> Kept hot (on flame or in a hot case)</label>
         <label class="offheat" hidden>Taken off the heat at <input name="off_heat_at" type="time"></label>
-        <span class="risk" aria-live="polite"></span>
-        <button type="button" class="link remove">Remove</button>
+        <button type="button" class="plain link remove">Remove</button>
       </div>
       <p class="hint ai" hidden></p>
     </div>
   </template>
 
   <footer class="foot">
+    <div class="garland" id="garland" aria-hidden="true"></div>
     <p>Code decides: the safety window, who gets the food and which volunteer goes. The AI only suggests dishes from a photo and rewords notes. Mock shelters and volunteers for the demo are labelled “(mock)”.</p>
+    <p><button type="button" class="plain link" id="snowToggle" aria-pressed="true">Pause the snow</button></p>
   </footer>
-  <script src="app.js"></script>
+  <div class="toast" id="toast" role="status"></div>
+  <script type="module" src="app.js"></script>
 </body>
 </html>
