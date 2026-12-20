@@ -199,4 +199,4 @@ Typefaces: [Marcellus](https://fonts.google.com/specimen/Marcellus) and [Hind](h
 
 ## Team
 
-WeMakeDevs x AWS Winter Hacks 2026 entry. Idea and design doc by Amaresh.
+WeMakeDevs x AWS Winter Hacks 2026 entry. Idea and design doc by OddJobs.
