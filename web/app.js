@@ -298,7 +298,8 @@ function dropHtml(d, rescue) {
     ${d.note ? `<p class="hint">${esc(d.note)}</p>` : ""}
     ${d.delivered ? `<p>Handed over ${d.delivered.served} servings at ${fmtTime(d.delivered.at)}.</p>` : ""}
     ${rid && live ? `<div class="actions">
-        ${["dispatched", "needs_volunteer"].includes(d.status) ? `<button type="button" data-act="pickup" data-rid="${rid}" data-did="${d.drop_id}">Check and pick up</button>` : ""}
+        ${!["dispatched", "needs_volunteer"].includes(d.status) ? "" : Date.parse(first) <= nowMs() ? "<p>Too late to collect. Do not take this food.</p>"
+          : `<button type="button" data-act="pickup" data-rid="${rid}" data-did="${d.drop_id}">Check and pick up</button>`}
         ${d.status === "picked_up" ? `<button type="button" data-act="deliver" data-rid="${rid}" data-did="${d.drop_id}" data-max="${d.servings}">Hand over</button>` : ""}
       </div>` : ""}
   </article>`;

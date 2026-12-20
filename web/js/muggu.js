@@ -46,14 +46,15 @@ const RINGS = [
 /** The night-blue floor, painted once. Rings that don't turn are painted on to it, so they cost nothing afterwards. */
 function paintFloor(W, H, k) {
   const c = document.createElement("canvas"), g = c.getContext("2d", { alpha: false });
+  const css = getComputedStyle(document.documentElement), shade = name => css.getPropertyValue(name).trim();
   c.className = "floor";
   c.width = Math.ceil(W * k); c.height = Math.ceil(H * k);
   const night = g.createLinearGradient(0, 0, 0, c.height);
-  night.addColorStop(0, "#123362"); night.addColorStop(.55, "#1d4d80"); night.addColorStop(1, "#173f6e");
+  night.addColorStop(0, shade("--sky")); night.addColorStop(.55, shade("--sky-2")); night.addColorStop(1, shade("--sky-3"));
   g.fillStyle = night; g.fillRect(0, 0, c.width, c.height);
   g.setTransform(c.width * 1.2, 0, 0, c.height * .7, c.width * .78, 0);
   const glow = g.createRadialGradient(0, 0, 0, 0, 0, 1);
-  glow.addColorStop(0, "rgba(44,102,157,1)"); glow.addColorStop(.6, "rgba(44,102,157,0)");
+  glow.addColorStop(0, `rgba(${shade("--glow")},1)`); glow.addColorStop(.6, `rgba(${shade("--glow")},0)`);
   g.fillStyle = glow; g.fillRect(-1, 0, 2, 1);
   g.setTransform(k, 0, 0, k, 0, 0);
   return g;
@@ -72,6 +73,7 @@ export function courtyard(el) {
     W = el.clientWidth; H = el.clientHeight;
     const { turning, sharp } = stage.now, vmin = Math.min(W, H), unit = Math.min(1050, vmin * 1.5) / 600, k = Math.min(devicePixelRatio || 1, sharp);
     floor = paintFloor(W, H, k);
+    const strength = Number(getComputedStyle(el).getPropertyValue("--muggu")) || 1;
     el.replaceChildren(floor.canvas);
     rings = [0, 1].flatMap(m => RINGS.map(ring => {
       const c = document.createElement("canvas"), g = c.getContext("2d"), size = ring.r * unit * 2;
@@ -89,7 +91,7 @@ export function courtyard(el) {
         g.beginPath(); g.arc(p[1], p[2], p[3], 0, TAU); g.fill();
       });
       el.append(c);
-      return { c, left, moves, x, y, size, faint: m ? .2 : .3, turn: ring.turn, pace: Math.ceil(left.length / 45) };
+      return { c, left, moves, x, y, size, faint: (m ? .2 : .3) * strength, turn: ring.turn, pace: Math.ceil(left.length / 45) };
     }));
     if (!drawIn) finish();
   };
@@ -104,6 +106,7 @@ export function courtyard(el) {
   });
   let quality = stage.now;
   stage.onChange(q => { if (q !== quality) { quality = q; build(false); } else if (!stage.running) finish(); });
+  document.addEventListener("theme", () => build(false));
   addEventListener("resize", () => {
     clearTimeout(later);
     later = setTimeout(() => { if (el.clientWidth !== W || el.clientHeight !== H) build(false); }, 150);

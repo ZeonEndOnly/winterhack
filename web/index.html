@@ -8,6 +8,7 @@
   <meta name="theme-color" content="#12305a">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="preload" href="fonts/marcellus-400-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <script src="js/theme.js"></script>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -23,6 +24,10 @@
         <p class="tag">Wedding food to night shelters, before it spoils</p>
       </div>
     </div>
+    <button type="button" class="plain theme" id="theme" aria-label="Dark mode" title="Dark mode">
+      <svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg>
+      <svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.2A8.3 8.3 0 1 1 9.8 4a6.6 6.6 0 0 0 10.2 10.2Z"/></svg>
+    </button>
     <nav aria-label="Main">
       <ul class="tabs" role="list">
         <li><a href="#post" data-tab="post">Post surplus</a></li>
