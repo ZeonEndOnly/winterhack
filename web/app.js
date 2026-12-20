@@ -24,6 +24,8 @@ function leftText(iso) {
   return `${h ? h + " h " : ""}${mm} min left (until ${fmtTime(iso)})`;
 }
 function pillForMinutes(iso) { const m = minsLeft(iso); return m <= 0 ? "bad" : m < 35 ? "warn" : "ok"; }
+/* Kolam loader from effects.js; plain text if that file didn't load. */
+const loading = text => window.kolamLoader ? window.kolamLoader(esc(text)) : `<span role="status">${esc(text)}</span>`;
 function pillWord(iso) { const m = minsLeft(iso); return m <= 0 ? "Closed" : m < 35 ? "Closing" : "Safe window"; }
 
 /* ---------------- tabs ---------------- */
@@ -159,7 +161,7 @@ $("#postForm").addEventListener("submit", async e => {
     box.focus(); return;
   }
   box.innerHTML = "";
-  const btn = $("#postBtn"); btn.disabled = true; btn.textContent = "Finding shelters and a volunteer…";
+  const btn = $("#postBtn"); btn.disabled = true; btn.innerHTML = loading("Finding shelters and a volunteer…");
   try {
     const r = await api("/rescues", { method: "POST", body: JSON.stringify({
       donor: { name: f.donor.value.trim() }, photo_key: state.photoKey,
@@ -218,6 +220,7 @@ function dropHtml(d, rescue) {
   </article>`;
 }
 async function loadRescues() {
+  if (!$("#rescueList").children.length) $("#rescueList").innerHTML = loading("Loading tonight's rescues…");
   try { state.rescues = await api("/rescues"); } catch (e) { $("#rescueList").innerHTML = `<p class="errors">${esc(e.message)}</p>`; return; }
   $("#rescuesUpdated").textContent = "Updated " + fmtTime(new Date(nowMs()).toISOString());
   if (!state.rescues.length) { $("#rescueList").innerHTML = `<div class="card"><p>No rescues yet tonight. When a caterer posts food, it shows up here.</p></div>`; return; }
@@ -246,7 +249,8 @@ function dialog(html, onSubmit, opener) {
   d.addEventListener("cancel", close);
   d.querySelector("form").addEventListener("submit", async ev => {
     ev.preventDefault();
-    try { await onSubmit(d); close(); loadRescues(); } catch (err) { d.querySelector(".errors").textContent = err.message; }
+    const ok = d.querySelector("button[type=submit]"); ok.disabled = true;
+    try { await onSubmit(d); close(); loadRescues(); } catch (err) { d.querySelector(".errors").textContent = err.message; ok.disabled = false; }
   });
 }
 function pickupDialog(b) {
@@ -297,7 +301,10 @@ async function refreshCount() {
 
 /* ---------------- tonight ---------------- */
 async function loadTonight() {
-  const b = state.boot = await api("/bootstrap");
+  if (!state.tonightShown) for (const id of ["#coldCard", "#impactCard", "#forecastCard"]) $(id).innerHTML = loading("Loading…");
+  let b;
+  try { b = state.boot = await api("/bootstrap"); }
+  catch (e) { $("#coldCard").innerHTML = `<p class="errors">Can't load tonight's figures. ${esc(e.message)}</p>`; return; }
   $("#cityName").textContent = b.city;
   const c = b.cold_night;
   $("#coldCard").innerHTML = `<h3>Weather</h3><span class="big">${c.min_c != null ? c.min_c + "°C" : "?"}</span>
@@ -314,6 +321,7 @@ async function loadTonight() {
   const label = { night_shelter: "Night shelter", street_cluster: "Street cluster", old_age_home: "Old-age home", orphanage: "Children's home", ngo_kitchen: "Community kitchen" };
   $("#recipientsTable tbody").innerHTML = b.recipients.map(r => `<tr><td>${esc(r.name)}</td><td>${label[r.type] || esc(r.type)}</td><td>${r.capacity}</td><td>${r.accepts_nonveg ? "Veg and non-veg" : "Veg only"}</td><td>${r.open === "24h" ? "24 hours" : esc(r.open.join("–"))}</td></tr>`).join("");
   const ft = b.features;
+  state.tonightShown = true;
   $("#featureLine").textContent = `Workflow: ${ft.workflow} · Storage: ${ft.storage} · Photo estimate: ${ft.photo_estimate ? "Amazon Bedrock" : "off"} · Routes: ${ft.location_service ? "Amazon Location Service" : "distance estimate"}.`;
 }
 

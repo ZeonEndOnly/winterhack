@@ -6,13 +6,19 @@
   <title>Shaadi Surplus: wedding food to night shelters, before it spoils</title>
   <meta name="description" content="Post leftover wedding food in a minute. A fixed safety rule sets the rescue window; the app routes it to night shelters and dispatches a volunteer.">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22%3E%3Ctext y=%22.9em%22 font-size=%2290%22%3E🍲%3C/text%3E%3C/svg%3E">
+  <meta name="theme-color" content="#141B3A">
+  <meta name="color-scheme" content="dark">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Marcellus&display=swap">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+  <canvas id="snow" aria-hidden="true"></canvas>
   <a class="skip" href="#main">Skip to content</a>
   <header class="top">
     <div class="brand">
-      <span class="logo" aria-hidden="true">🍲</span>
+      <span class="logo" data-kolam="simple" data-size="56" data-lobes="6"></span>
       <div>
         <h1>Shaadi Surplus</h1>
         <p class="tag">Wedding food to night shelters, before it spoils</p>
@@ -32,8 +38,13 @@
   <main id="main" tabindex="-1">
     <!-- ============ POST ============ -->
     <section id="tab-post" class="tab" aria-labelledby="h-post">
-      <h2 id="h-post">Post leftover food</h2>
-      <p class="lead">For caterers and families. Takes about a minute. Nothing is collected until a volunteer checks the food at pickup.</p>
+      <div class="hero">
+        <div class="hero-text">
+          <h2 id="h-post">Post leftover food</h2>
+          <p class="lead">For caterers and families. Takes about a minute. Nothing is collected until a volunteer checks the food at pickup.</p>
+        </div>
+        <div class="hero-kolam" data-kolam="full" data-size="240" data-lobes="8"></div>
+      </div>
 
       <form id="postForm" novalidate>
         <fieldset class="card">
@@ -64,7 +75,7 @@
               <span>Take or choose a photo</span>
               <input type="file" id="photo" accept="image/*" capture="environment">
             </label>
-            <button type="button" id="estimateBtn" disabled>Estimate from photo</button>
+            <button type="button" class="secondary" id="estimateBtn" disabled>Estimate from photo</button>
           </div>
           <img id="photoPreview" alt="" hidden>
           <p class="hint" id="estimateNote" aria-live="polite"></p>
@@ -99,9 +110,9 @@
     <section id="tab-tonight" class="tab" aria-labelledby="h-tonight" hidden>
       <h2 id="h-tonight">Tonight in <span id="cityName">the city</span></h2>
       <div class="cards3">
-        <div class="card stat" id="coldCard"></div>
-        <div class="card stat" id="impactCard"></div>
-        <div class="card stat" id="forecastCard"></div>
+        <div class="card stat" id="coldCard"><p class="hint">Loading weather…</p></div>
+        <div class="card stat" id="impactCard"><p class="hint">Loading totals…</p></div>
+        <div class="card stat" id="forecastCard"><p class="hint">Loading forecast…</p></div>
       </div>
       <h3>Shelters and partners</h3>
       <p class="hint" id="seedNote"></p>
@@ -137,6 +148,7 @@
   <footer class="foot">
     <p>Code decides: the safety window, who gets the food and which volunteer goes. The AI only suggests dishes from a photo and rewords notes. Mock shelters and volunteers for the demo are labelled “(mock)”.</p>
   </footer>
+  <script src="effects.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
