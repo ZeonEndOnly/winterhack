@@ -23,18 +23,18 @@ def check(original: str, worded: str) -> bool:
     return numbers(original) == numbers(worded)
 
 
-def reword(text: str, lang: str = "en", client=None) -> dict:
-    if not MODEL_ID and client is None:
+def reword(text: str, lang: str = "en") -> dict:
+    if not MODEL_ID:
         return {"text": text, "source": "template"}
     target = {"en": "simple English", "hi": "simple Hindi (Devanagari)", "te": "simple Telugu"}.get(lang, "simple English")
     prompt = (f"Rewrite this note for a volunteer delivering donated food, in {target}, in at most two short "
               f"sentences. Keep every number and time exactly as written. Do not add facts.\n\n{text}")
     try:
         import boto3
-        c = client or boto3.client("bedrock-runtime")
+        c = boto3.client("bedrock-runtime")
         kw = {"guardrailConfig": {"guardrailIdentifier": GUARDRAIL_ID, "guardrailVersion": GUARDRAIL_VERSION}} \
             if GUARDRAIL_ID else {}
-        r = c.converse(modelId=MODEL_ID or "test-model", messages=[{"role": "user", "content": [{"text": prompt}]}],
+        r = c.converse(modelId=MODEL_ID, messages=[{"role": "user", "content": [{"text": prompt}]}],
                        inferenceConfig={"maxTokens": 200, "temperature": 0}, **kw)
         if r.get("stopReason") == "guardrail_intervened":
             return {"text": text, "source": "template_after_guardrail"}

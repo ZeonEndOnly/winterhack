@@ -36,9 +36,9 @@ class H(BaseHTTPRequestHandler):
 
 
 def main():
-    port = int(os.environ.get("PORT", "8000"))
+    host, port = os.environ.get("HOST", "127.0.0.1"), int(os.environ.get("PORT", "8000"))
     print(f"Shaadi Surplus running at http://localhost:{port}  (local mode: mock Vijayawada data, no AWS)")
-    ThreadingHTTPServer(("0.0.0.0", port), H).serve_forever()
+    ThreadingHTTPServer((host, port), H).serve_forever()
 
 
 if __name__ == "__main__":

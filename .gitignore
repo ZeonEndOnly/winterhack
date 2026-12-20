@@ -1,10 +1,28 @@
+# secrets and personal settings
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials*
+.aws/
+
+# local data and photos
+local_db.json
+local_db.tmp
+local_photos/
+
+# build output
+build/
+infra/.aws-sam/
+
+# Python and editors
 __pycache__/
 *.pyc
 .pytest_cache/
 .venv/
-local_db.json
-local_db.tmp
-local_photos/
-infra/.aws-sam/
-build/
-.env
+venv/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

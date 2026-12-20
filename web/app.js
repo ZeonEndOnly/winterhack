@@ -3,7 +3,7 @@
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const API = (window.SURPLUS_API || "") + "/api";
-const state = { boot: null, rescues: [], photoB64: null, photoType: "image/jpeg", photoKey: null, dishSeq: 0, offset: 0 };
+const state = { boot: null, rescues: [], photoB64: null, photoType: "image/jpeg", photoKey: null, dishSeq: 0, offset: 0, postId: null };
 /* The server's clock is the one that decides (it may be set to a demo time), so the page follows it. */
 const nowMs = () => Date.now() + state.offset;
 
@@ -134,6 +134,8 @@ $("#estimateBtn").addEventListener("click", async () => {
 });
 
 /* ---------------- post ---------------- */
+/* One id per post, kept until it succeeds: pressing Post again after a bad connection can't create a second rescue. */
+const newPostId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 $("#postForm").addEventListener("submit", async e => {
   e.preventDefault();
   const f = e.target, errs = [];
@@ -160,10 +162,12 @@ $("#postForm").addEventListener("submit", async e => {
   }
   box.innerHTML = "";
   const btn = $("#postBtn"); btn.disabled = true; btn.textContent = "Finding shelters and a volunteer…";
+  state.postId = state.postId || newPostId();
   try {
     const r = await api("/rescues", { method: "POST", body: JSON.stringify({
-      donor: { name: f.donor.value.trim() }, photo_key: state.photoKey,
+      request_id: state.postId, donor: { name: f.donor.value.trim() }, photo_key: state.photoKey,
       venue: { name: f.venue_name.value, address: f.venue_address.value, lat: f.lat.value, lon: f.lon.value }, dishes }) });
+    state.postId = null;
     renderPostResult(r);
     refreshCount();
   } catch (err) { box.innerHTML = `<p>${esc(err.message)}</p>`; box.focus(); }

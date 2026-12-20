@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from . import geo
+from ..services import geo
 from .clock import hhmm, iso, now as _now, parse
 from .rules import SAFETY_MARGIN_MIN, can_deliver
 

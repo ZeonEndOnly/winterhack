@@ -1,4 +1,8 @@
-"""Storage. DynamoDB on AWS (one table), a JSON file locally. Same interface, so the engine never knows which."""
+"""Storage. DynamoDB on AWS (one table), a JSON file locally. Same interface, so the engine never knows which.
+
+Every saved rescue carries a revision number, `rev`. A save only goes through if nobody else saved since it was
+loaded; otherwise it raises Conflict and the caller starts again from the newer version.
+"""
 from __future__ import annotations
 
 import json
@@ -7,12 +11,12 @@ import threading
 from decimal import Decimal
 from pathlib import Path
 
-SEED = Path(__file__).resolve().parents[2] / "data" / "seed_vijayawada.json"
+from .errors import Conflict
+from .paths import asset_dir
 
 
 def load_seed() -> dict:
-    p = SEED if SEED.exists() else Path(__file__).resolve().parent / "seed_vijayawada.json"
-    return json.loads(p.read_text(encoding="utf-8"))
+    return json.loads((asset_dir("data") / "seed_vijayawada.json").read_text(encoding="utf-8"))
 
 
 def _plain(o):
@@ -37,6 +41,15 @@ class LocalStore:
         self._write({"rescues": {}, "recipients": {r["id"]: r for r in seed["recipients"]},
                      "volunteers": {v["id"]: v for v in seed["volunteers"]}})
 
+    def seed(self):
+        """Reload recipients and volunteers, keep the rescues."""
+        seed = load_seed()
+        with self.lock:
+            d = self._read()
+            for kind in ("recipients", "volunteers"):
+                d[kind].update({x["id"]: x for x in seed[kind]})
+            self._write(d)
+
     def _read(self) -> dict:
         return json.loads(self.path.read_text(encoding="utf-8"))
 
@@ -50,9 +63,12 @@ class LocalStore:
 
     def put_rescue(self, r: dict):
         with self.lock:
-            d = self._read()
-            d["rescues"][r["id"]] = r
+            d, rev = self._read(), int(r.get("rev", 0))
+            if int(d["rescues"].get(r["id"], {}).get("rev", 0)) != rev:
+                raise Conflict
+            d["rescues"][r["id"]] = {**r, "rev": rev + 1}
             self._write(d)
+        r["rev"] = rev + 1
 
     def list_rescues(self) -> list[dict]:
         return sorted(self._read()["rescues"].values(), key=lambda r: r["created_at"], reverse=True)
@@ -82,13 +98,13 @@ class LocalStore:
 class DynamoStore:
     """Single table, pk = item type, sk = id (see docs/ARCHITECTURE.md):
     RESCUE/<rescue id>, RECIPIENT/<R01>, VOLUNTEER/<V01>, DONATION/<rescue id>#<drop id>.
-    One query per type; fine at hackathon scale."""
+    One query per type, which is enough for one city's rescues."""
 
     def __init__(self, table: str):
         import boto3
-        from boto3.dynamodb.conditions import Key
+        from boto3.dynamodb.conditions import Attr, Key
         self.t = boto3.resource("dynamodb").Table(table)
-        self.Key = Key
+        self.Key, self.Attr = Key, Attr
 
     def _all(self, pk: str) -> list[dict]:
         items, kw = [], {"KeyConditionExpression": self.Key("pk").eq(pk)}
@@ -107,7 +123,14 @@ class DynamoStore:
         return json.loads(r["doc"]) if r else None
 
     def put_rescue(self, r: dict):
-        self._put("RESCUE", r)
+        rev = int(r.get("rev", 0))
+        unchanged = self.Attr("rev").eq(rev) if rev else self.Attr("rev").not_exists()
+        item = {"pk": "RESCUE", "sk": r["id"], "rev": rev + 1, "doc": json.dumps({**r, "rev": rev + 1})}
+        try:
+            self.t.put_item(Item=item, ConditionExpression=unchanged)
+        except self.t.meta.client.exceptions.ConditionalCheckFailedException:
+            raise Conflict from None
+        r["rev"] = rev + 1
 
     def list_rescues(self) -> list[dict]:
         return sorted(self._all("RESCUE"), key=lambda r: r["created_at"], reverse=True)

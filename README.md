@@ -29,16 +29,18 @@ Built for **WeMakeDevs x AWS Winter Hacks 2026** (theme: winter and the festive 
 
 ## Code decides, AI only words
 
+File paths are inside `backend/surplus/`.
+
 | Decision | Who makes it | Where |
 | --- | --- | --- |
-| Is a dish still safe to route? | Rule: 2 h window for high and medium risk (rice, dairy and milk sweets, meat, egg, gravies), 4 h for low risk (roti, veg fried snacks, sweets without milk); clock starts at off-heat time if kept hot, else at cooking time; arrival must be 15 min before the window closes; under 35 min left counts as "closing" and is not routed; unknown dishes count as high risk | `backend/surplus/rules.py` |
-| Can meat, fish or egg go to a veg-only place? | Never: a dish whose name says chicken, mutton, egg, fish and so on is treated as non-veg even if the form says veg, and every dish must be marked veg or non-veg | `rules.looks_nonveg`, `api.py` |
-| Can the volunteer still pick up / deliver? | Pickup is refused unless the food can reach the shelter 15 min before its window closes; delivery after the window closes is refused and the drop is marked expired | `api.py` |
-| Which places get how much | Scoring code: veg rules, open hours, capacity left tonight, travel minutes, cold-night bonus (25 min) for shelters and street clusters, small-capacity penalty, max 4 drops | `backend/surplus/match.py` |
-| Which volunteer goes | Most urgent drop first, nearest free volunteer whose vehicle fits (bike/scooter 30, auto 80, car 120, van 300 servings) | `backend/surplus/match.py` |
-| Was it safe at pickup | The volunteer, with 3 checks | web app + `api.py` |
-| What dishes are in the photo | Bedrock vision **suggestion**, clamped (max 12 dishes, 1,500 servings each), always confirmed by the caterer | `backend/surplus/estimate.py` |
-| How the reason is worded | Optional Bedrock reword, rejected if any number differs from the code's text; behind a Bedrock Guardrail that denies "food-safety verdicts" | `backend/surplus/explain.py`, `infra/template.yaml` |
+| Is a dish still safe to route? | Rule: 2 h window for high and medium risk (rice, dairy and milk sweets, meat, egg, gravies), 4 h for low risk (roti, veg fried snacks, sweets without milk); clock starts at off-heat time if kept hot, else at cooking time; arrival must be 15 min before the window closes; under 35 min left counts as "closing" and is not routed; unknown dishes count as high risk | `core/rules.py` |
+| Can meat, fish or egg go to a veg-only place? | Never: a dish whose name says chicken, mutton, egg, fish and so on is treated as non-veg even if the form says veg, and every dish must be marked veg or non-veg | `core/rules.py`, `validation.py` |
+| Can the volunteer still pick up / deliver? | Pickup is refused unless the food can reach the shelter 15 min before its window closes; delivery after the window closes is refused and the drop is marked expired | `rescues.py` |
+| Which places get how much | Scoring code: veg rules, open hours, capacity left tonight, travel minutes, cold-night bonus (25 min) for shelters and street clusters, small-capacity penalty, max 4 drops | `core/match.py` |
+| Which volunteer goes | Most urgent drop first, nearest free volunteer whose vehicle fits (bike/scooter 30, auto 80, car 120, van 300 servings) | `core/match.py` |
+| Was it safe at pickup | The volunteer, with 3 checks | web app + `rescues.py` |
+| What dishes are in the photo | Bedrock vision **suggestion**, clamped (max 12 dishes, 1,500 servings each), always confirmed by the caterer | `services/estimate.py` |
+| How the reason is worded | Optional Bedrock reword, rejected if any number differs from the code's text; behind a Bedrock Guardrail that denies "food-safety verdicts" | `services/explain.py`, `infra/template.yaml` |
 
 > The 2-hour rule is the common "cooked food should not sit more than 2 hours at room temperature" guidance. **It still needs sign-off from an NGO partner before we claim it as their rule.**
 
@@ -69,7 +71,7 @@ flowchart LR
 | --- | --- |
 | **API Gateway (HTTP API)** | Public entry point. Throttled at 10 requests a second, bursts of 20 |
 | **Lambda** (2 functions) | `api`: serves the web app and the JSON API. `workflow`: runs each Step Functions step |
-| **Step Functions (EXPRESS)** | Every rescue runs Triage → Routable? → Match → Dispatch → Notify → ScheduleRecheck. The execution graph is the demo shot that shows AWS doing the work |
+| **Step Functions (EXPRESS)** | Every rescue runs Triage → Routable? → Match → Dispatch → Notify → ScheduleRecheck. Each run can be opened as a graph in the console |
 | **DynamoDB** | Rescues, recipients, volunteers (pk/sk single table, on-demand) |
 | **S3** | Vessel and delivery photos, private, deleted after 30 days |
 | **SNS** | Email to volunteers when a drop is assigned |
@@ -78,7 +80,7 @@ flowchart LR
 | **Bedrock** (optional) | Photo → dish suggestion; reword of the "why this place" line. Guardrail attached |
 | **AWS Budgets** | Two email alerts: usage over $10 a month (before credits) and any real-money charge over $0.01 |
 
-Why one Lambda serves the web app: CloudFront is blocked on our account until it is verified, and we did not want a public S3 bucket.
+Why one Lambda serves the web app: one HTTPS address, no public S3 bucket, and nothing else to run.
 
 ---
 
@@ -92,47 +94,63 @@ cd winterhack/backend
 python -m surplus.local_server        # http://localhost:8000
 ```
 
-Useful environment variables:
+Optional environment variables:
 
 | Variable | What it does |
 | --- | --- |
-| `PORT` | Port (default 8000) |
-| `SURPLUS_FAKE_NOW` | Pretend time, e.g. `2026-12-19T23:40:00+05:30`, for recording the 12:40 AM demo in daytime |
-| `SURPLUS_FAKE_MIN_C` | Pretend tonight's minimum temperature (e.g. `9` forces a cold night). The app then labels the source "demo override", never "Open-Meteo" |
+| `HOST`, `PORT` | Where the local server listens (default `127.0.0.1:8000`) |
 | `SURPLUS_COLD_NIGHT_C` | Cold-night threshold, default 10 °C |
 | `SURPLUS_LOCAL_DB` | Where the local JSON store lives (default `local_db.json`) |
-
-Tests:
-
-```bash
-cd backend
-pip install -r requirements-dev.txt
-pytest -q          # 32 tests: rules, matching, dispatch, FSSAI, API flow, Step Functions entry points, DynamoDB (moto)
-```
+| `SURPLUS_LOCAL_PHOTOS` | Where local photos are saved (default `local_photos/`) |
 
 ## Deploy to AWS
 
-See **[HANDOVER.md](HANDOVER.md#deploy-exact-steps)** for the exact steps and the account's current limits. Short version:
+Needs Python 3.10+ and AWS CLI v2. Takes about 5 minutes.
 
 ```bash
-aws login --profile <your-profile>          # or aws configure / aws sso login
-python scripts/deploy.py --profile <your-profile> --alert-email <you@example.com>
-# add --vision-model apac.amazon.nova-lite-v1:0 only if Bedrock works on the account
+cp .env.example .env                        # fill in your AWS CLI profile and alert email
+aws login --profile <your-aws-cli-profile>  # or aws sso login
+python scripts/deploy.py
 ```
 
-The script builds the Lambda bundle, packages the template, deploys the `shaadi-surplus` stack, seeds DynamoDB and prints the app URL. `python scripts/deploy.py --reset-demo` clears test rescues before recording; `python scripts/deploy.py --destroy` removes everything.
+The script builds the Lambda bundle, packages the template, deploys the stack, loads the recipients and volunteers, and prints the app URL. Then click "Confirm subscription" in the email from AWS, so pickup alerts arrive.
+
+| Command | What it does |
+| --- | --- |
+| `python scripts/deploy.py` | Deploy, or update an existing stack |
+| `python scripts/deploy.py --reset-demo` | Permanently delete all rescues on the live app |
+| `python scripts/deploy.py --destroy` | Permanently delete the whole stack (asks first) |
+
+To switch on the photo estimate, set `BEDROCK_VISION_MODEL_ID` in `.env`, for example `apac.amazon.nova-lite-v1:0`. Your account needs access to that model.
+
+## Security
+
+- **No secrets in this repo.** Your settings live in `.env`, which git ignores; `.env.example` has placeholders only. AWS keys are never stored: the script uses your AWS CLI sign-in, and the Lambdas use IAM roles.
+- **Narrow permissions.** Each Lambda role can reach only this app's table, bucket, topic and timers, plus map routes and (for the API) Bedrock models.
+- **Photos stay private.** The S3 bucket blocks public access, accepts HTTPS only and deletes photos after 30 days.
+- **Public API limits.** 10 requests a second, input checks on every field, strict browser security headers, and no internal details in error messages.
+- **Known limit: there is no login yet.** Anyone with the link can post or mark a pickup, so add sign-in (for example Amazon Cognito) before real use.
 
 ---
 
 ## Repository map
 
 ```
-backend/surplus/   rules, match, geo, weather, estimate, explain, fssai, forecast, impact, store, workflow, api, local_server
-backend/tests/     test_engine.py, test_api.py
-data/              seed_vijayawada.json (mock), muhurtham.json (VedicFeed dates)
-web/               index.html, app.js, styles.css (no framework, no build step)
-infra/template.yaml  SAM template (cfn-lint clean)
-scripts/deploy.py  build + package + deploy + seed
+backend/surplus/
+  api.py             Lambda entry point and routes
+  rescues.py         post, pickup, deliver
+  workflow.py        the Step Functions steps: triage, match, dispatch, notify, recheck
+  validation.py      input checks
+  store.py           DynamoDB (or a JSON file locally)
+  core/              the decisions: safety rules, matching, FSSAI record, forecast, impact
+  services/          outside calls: Amazon Location, Bedrock, S3 photos, Open-Meteo
+  local_server.py    run it on a laptop
+web/                 index.html, app.js, styles.css (no framework, no build step)
+data/                recipients and volunteers (mock), muhurtham dates (VedicFeed)
+infra/template.yaml  every AWS resource (SAM / CloudFormation)
+scripts/deploy.py    build, deploy, reset, destroy
+docs/ARCHITECTURE.md workflow and database design
+.env.example         settings to fill in
 ```
 
 ---
@@ -142,12 +160,12 @@ scripts/deploy.py  build + package + deploy + seed
 | Feature | Status |
 | --- | --- |
 | Post surplus with photo, caterer confirms dishes | **Built** |
-| Bedrock photo estimate | **Built, switched off**: Bedrock is blocked on our AWS account ("Operation not allowed"); manual entry works. The vessel photo is stored only when "Estimate from photo" is pressed, and photos can't be viewed in the app yet |
+| Bedrock photo estimate | **Built, switched off**: Bedrock access isn't enabled on our AWS account yet; manual entry works. The vessel photo is stored only when "Estimate from photo" is pressed, and photos can't be viewed in the app yet |
 | "Why this place" reworded by Bedrock (with number check) | **Built in the backend (`/api/explain`), not used by the web app yet** |
-| Login / roles for caterers, volunteers, NGOs | **Not built**: anyone with the link can post and mark pickups. Fine for a demo behind throttling and budgets, not for real use |
-| Safety triage with per-dish countdown, hard block | **Built**, tested |
-| Matching with split across recipients, capacity, veg rules, opening hours | **Built**, tested |
-| Volunteer dispatch, urgent drop first | **Built**, tested |
+| Login / roles for caterers, volunteers, NGOs | **Not built**: anyone with the link can post and mark pickups. Fine for a demo, not for real use |
+| Safety triage with per-dish countdown, hard block | **Built** |
+| Matching with split across recipients, capacity, veg rules, opening hours | **Built** |
+| Volunteer dispatch, urgent drop first | **Built** |
 | Cold-night priority (live Open-Meteo minimum temperature) | **Built** |
 | Pickup safety check, "not safe" path, delivery with photo | **Built** |
 | FSSAI Schedule 2 record + PDF | **Built** |
@@ -174,9 +192,9 @@ scripts/deploy.py  build + package + deploy + seed
 
 ## AI tools used
 
-- Claude (Anthropic) helped write code, tests and docs.
+- Claude (Anthropic) helped write the code and docs.
 - Amazon Bedrock (optional at runtime) for photo suggestions and rewording, behind a Guardrail.
 
 ## Team
 
-WeMakeDevs x AWS Winter Hacks 2026 entry. Idea and design doc by Amaresh; see HANDOVER.md for who does what next.
+WeMakeDevs x AWS Winter Hacks 2026 entry. Idea and design doc by Amaresh.

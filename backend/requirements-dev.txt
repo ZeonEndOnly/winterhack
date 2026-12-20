@@ -1,4 +1,0 @@
-pytest>=8
-boto3>=1.35
-moto[dynamodb]>=5
-cfn-lint>=1

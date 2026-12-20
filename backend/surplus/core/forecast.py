@@ -8,18 +8,13 @@ from __future__ import annotations
 
 import json
 from datetime import date, timedelta
-from pathlib import Path
 
+from ..paths import asset_dir
 from .clock import now, parse
 
-DATA = Path(__file__).resolve().parents[2] / "data" / "muhurtham.json"
 
-
-def load(path: Path | None = None) -> dict:
-    p = path or DATA
-    if not p.exists():                                  # Lambda bundle keeps a copy next to the package
-        p = Path(__file__).resolve().parent / "muhurtham.json"
-    return json.loads(p.read_text(encoding="utf-8"))
+def load() -> dict:
+    return json.loads((asset_dir("data") / "muhurtham.json").read_text(encoding="utf-8"))
 
 
 def surge_ratio(rescues: list[dict], dates: set[str]) -> float | None:

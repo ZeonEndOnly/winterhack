@@ -9,15 +9,16 @@ import json
 import os
 from datetime import timedelta
 
-from . import match, weather
-from .clock import iso, now, parse
-from .rules import triage
+from .core import fssai, match
+from .core.clock import iso, now, parse
+from .core.rules import triage
+from .services import weather
 from .store import get_store
 
 ACTIVE = {"dispatched", "needs_volunteer", "picked_up"}
 
 
-def _log(rescue: dict, event: str, **kw):
+def log(rescue: dict, event: str, **kw):
     rescue.setdefault("timeline", []).append({"at": iso(now()), "event": event, **kw})
 
 
@@ -40,7 +41,7 @@ def step_triage(rescue: dict) -> dict:
     rescue["dishes"] = triage(rescue["dishes"])
     ok = [d for d in rescue["dishes"] if d["routable"]]
     rescue["status"] = "triaged" if ok else "blocked"
-    _log(rescue, "triage", routable=len(ok), blocked=len(rescue["dishes"]) - len(ok))
+    log(rescue, "triage", routable=len(ok), blocked=len(rescue["dishes"]) - len(ok))
     if not ok:
         rescue["summary"] = "No dish can be routed safely: every safety window has closed or is about to."
     return rescue
@@ -59,7 +60,7 @@ def step_match(rescue: dict) -> dict:
     ranked = match.rank_recipients(venue, store.recipients(), lead, cold["cold"])
     rescue["drops"], rescue["unplaced"] = match.allocate(rescue["dishes"], ranked, used)
     rescue["status"] = "matched" if rescue["drops"] else "unmatched"
-    _log(rescue, "match", drops=len(rescue["drops"]), cold_night=cold["cold"])
+    log(rescue, "match", drops=len(rescue["drops"]), cold_night=cold["cold"])
     return rescue
 
 
@@ -71,7 +72,7 @@ def step_dispatch(rescue: dict) -> dict:
     vols = [v for v in store.volunteers() if v["id"] not in busy]
     rescue["drops"] = match.dispatch(rescue["venue"], rescue["drops"], vols)
     rescue["status"] = "dispatched"
-    _log(rescue, "dispatch", volunteers=[d.get("volunteer") for d in rescue["drops"]])
+    log(rescue, "dispatch", volunteers=[d.get("volunteer") for d in rescue["drops"]])
     total = sum(d["servings"] for d in rescue["drops"])
     rescue["summary"] = (f"{total} servings going to {len(rescue['drops'])} place(s): "
                          + "; ".join(f"{d['servings']} to {d['recipient']}" for d in rescue["drops"]) + ".")
@@ -79,19 +80,23 @@ def step_dispatch(rescue: dict) -> dict:
 
 
 def step_notify(rescue: dict) -> dict:
-    """SNS to the volunteer/NGO topic on AWS; recorded in the timeline either way."""
-    msg = rescue.get("summary") or "Rescue update"
-    topic = os.environ.get("TOPIC_ARN")
+    """SNS to the volunteer/NGO topic on AWS; recorded in the timeline either way.
+
+    Sent once, and only when there is food to pick up: not for a blocked post, and not again if the steps are re-run."""
+    if any(e["event"] == "notify" for e in rescue.get("timeline", [])):
+        return rescue
+    msg = rescue.get("summary") or "No place could take this food in time."
+    topic = os.environ.get("TOPIC_ARN") if rescue.get("drops") else None
     sent = False
     if topic:
         try:
             import boto3
-            boto3.client("sns").publish(TopicArn=topic, Subject="Shaadi Surplus: food to pick up"[:99],
+            boto3.client("sns").publish(TopicArn=topic, Subject="Shaadi Surplus: food to pick up",
                                         Message=msg + f"\nRescue {rescue['id']}")
             sent = True
         except Exception:  # noqa: BLE001
             sent = False
-    _log(rescue, "notify", channel="sns" if sent else "in-app", message=msg)
+    log(rescue, "notify", channel="sns" if sent else "in-app", message=msg)
     return rescue
 
 
@@ -117,7 +122,7 @@ def step_schedule_recheck(rescue: dict) -> dict:
                     ActionAfterCompletion="DELETE",
                     Target={"Arn": fn, "RoleArn": role, "Input": json.dumps({"recheck": rescue["id"]})})
             except Exception as e:  # noqa: BLE001
-                _log(rescue, "schedule_failed", drop=drop_id, error=type(e).__name__)
+                log(rescue, "schedule_failed", drop=drop_id, error=type(e).__name__)
     return rescue
 
 
@@ -133,7 +138,7 @@ def recheck(rescue: dict) -> dict:
                 d["note"] = "Not picked up before the safety window closed. Do not collect this food."
                 changed = True
     if changed:
-        _log(rescue, "expired_drops")
+        log(rescue, "expired_drops")
         close_if_done(rescue)
     return rescue
 
@@ -144,8 +149,7 @@ def close_if_done(rescue: dict) -> None:
         rescue["status"] = "closed"
         served = sum(d.get("delivered", {}).get("served", 0) for d in rescue["drops"])
         if served:
-            from .fssai import receipt_line
-            rescue["receipt"] = receipt_line(rescue)
+            rescue["receipt"] = fssai.receipt_line(rescue)
 
 
 STEPS = {"triage": step_triage, "match": step_match, "dispatch": step_dispatch, "notify": step_notify,

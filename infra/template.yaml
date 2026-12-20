@@ -25,7 +25,7 @@ Parameters:
   UsageBudgetUSD:
     Type: Number
     Default: 10
-    Description: Monthly usage (before credits) at which paid AI and maps are switched off automatically
+    Description: Monthly usage in USD, before credits. Emails are sent at 50% and 100%.
 
 Conditions:
   HasModel: !Or [!Not [!Equals [!Ref BedrockVisionModelId, ""]], !Not [!Equals [!Ref BedrockTextModelId, ""]]]
@@ -74,6 +74,20 @@ Resources:
       LifecycleConfiguration:
         Rules:
           - { Id: expire-photos, Status: Enabled, ExpirationInDays: 30 }
+
+  PhotoBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref PhotoBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: HttpsOnly
+            Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource: [!GetAtt PhotoBucket.Arn, !Sub "${PhotoBucket.Arn}/*"]
+            Condition: { Bool: { "aws:SecureTransport": "false" } }
 
   PickupTopic:
     Type: AWS::SNS::Topic
@@ -273,36 +287,7 @@ Resources:
         ThrottlingBurstLimit: 20
         ThrottlingRateLimit: 10
 
-  # ---------------- cost guard (credits only; never real money) ----------------
-  DenyPaidPolicy:
-    Type: AWS::IAM::ManagedPolicy
-    Properties:
-      Description: Attached automatically by AWS Budgets to switch off paid AI and maps
-      PolicyDocument:
-        Version: "2012-10-17"
-        Statement:
-          - Effect: Deny
-            Action: [bedrock:*, geo-routes:*, geo:*]
-            Resource: "*"
-
-  BudgetActionRole:
-    Type: AWS::IAM::Role
-    Properties:
-      AssumeRolePolicyDocument:
-        Version: "2012-10-17"
-        Statement:
-          - Effect: Allow
-            Principal: { Service: budgets.amazonaws.com }
-            Action: sts:AssumeRole
-      Policies:
-        - PolicyName: attach-deny
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Effect: Allow
-                Action: [iam:AttachRolePolicy, iam:DetachRolePolicy]
-                Resource: [!GetAtt ApiFunctionRole.Arn, !GetAtt WorkflowFunctionRole.Arn]
-
+  # ---------------- cost alerts (email only) ----------------
   UsageBudget:
     Type: AWS::Budgets::Budget
     Properties:

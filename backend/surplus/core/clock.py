@@ -1,16 +1,14 @@
 """One place for time. Everything is stored as timezone-aware ISO strings in IST."""
 from __future__ import annotations
 
-import os
 from datetime import datetime, timedelta, timezone
 
 IST = timezone(timedelta(hours=5, minutes=30))
 
 
 def now() -> datetime:
-    """Current time in IST. SURPLUS_FAKE_NOW (ISO) freezes it for demos and tests."""
-    fake = os.environ.get("SURPLUS_FAKE_NOW")
-    return parse(fake) if fake else datetime.now(IST)
+    """Current time in IST."""
+    return datetime.now(IST)
 
 
 def parse(s: str | datetime) -> datetime:

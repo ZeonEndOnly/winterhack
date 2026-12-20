@@ -43,7 +43,7 @@ NONVEG = ["egg", "chicken", "mutton", "lamb", "goat", "beef", "pork", "ham", "sa
 
 def looks_nonveg(dish_name: str) -> bool:
     n = re.sub(r"[^a-z ]", " ", dish_name.lower())
-    return any(re.search(rf"\b{re.escape(w.replace('-', ' '))}\b", n) for w in NONVEG)
+    return any(re.search(rf"\b{re.escape(w.replace('-', ' '))}s?\b", n) for w in NONVEG)
 
 
 def risk_class(dish_name: str) -> str:

@@ -10,6 +10,8 @@ import json
 import os
 import re
 
+from ..core.rules import looks_nonveg
+
 MODEL_ID = os.environ.get("BEDROCK_VISION_MODEL_ID", "")          # e.g. apac.amazon.nova-lite-v1:0
 GUARDRAIL_ID = os.environ.get("GUARDRAIL_ID", "")
 GUARDRAIL_VERSION = os.environ.get("GUARDRAIL_VERSION", "DRAFT")
@@ -29,6 +31,13 @@ def _fmt(media_type: str) -> str:
     return {"image/png": "png", "image/webp": "webp", "image/gif": "gif"}.get(media_type, "jpeg")
 
 
+def _veg(d: dict, name: str) -> bool | None:
+    """True or False only when it is clear; None makes the caterer choose. Meat words always mean non-veg."""
+    if looks_nonveg(name):
+        return False
+    return {"true": True, "false": False}.get(str(d.get("veg")).strip().lower())
+
+
 def parse_model_json(text: str) -> list[dict]:
     m = re.search(r"\{.*\}", text, re.S)
     if not m:
@@ -44,23 +53,23 @@ def parse_model_json(text: str) -> list[dict]:
             continue
         lo = max(0, min(int(float(d.get("servings_low", 0) or 0)), MAX_SERVINGS_PER_DISH))
         hi = max(lo, min(int(float(d.get("servings_high", lo) or lo)), MAX_SERVINGS_PER_DISH))
-        out.append({"name": name, "veg": bool(d.get("veg", True)), "servings_low": lo, "servings_high": hi,
+        out.append({"name": name, "veg": _veg(d, name), "servings_low": lo, "servings_high": hi,
                     "servings": (lo + hi) // 2, "vessel": str(d.get("vessel", ""))[:40]})
     return out
 
 
-def from_photo(image_b64: str, media_type: str = "image/jpeg", client=None) -> dict:
+def from_photo(image_b64: str, media_type: str = "image/jpeg") -> dict:
     """Returns {"dishes": [...], "source": ..., "note": ...}. Never raises: falls back to manual entry."""
-    if not MODEL_ID and client is None:
+    if not MODEL_ID:
         return {"dishes": [], "source": "manual", "note": "Photo estimate is off (no Bedrock model configured). "
                                                           "Please type the dishes in."}
     try:
         import boto3
-        c = client or boto3.client("bedrock-runtime")
+        c = boto3.client("bedrock-runtime")
         kw = {}
         if GUARDRAIL_ID:
             kw["guardrailConfig"] = {"guardrailIdentifier": GUARDRAIL_ID, "guardrailVersion": GUARDRAIL_VERSION}
-        r = c.converse(modelId=MODEL_ID or "test-model", messages=[{"role": "user", "content": [
+        r = c.converse(modelId=MODEL_ID, messages=[{"role": "user", "content": [
             {"image": {"format": _fmt(media_type), "source": {"bytes": base64.b64decode(image_b64)}}},
             {"text": PROMPT}]}], inferenceConfig={"maxTokens": 600, "temperature": 0}, **kw)
         text = "".join(b.get("text", "") for b in r["output"]["message"]["content"])
